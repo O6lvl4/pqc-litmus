@@ -1,6 +1,7 @@
 // The pqc-litmus API.
 // The Worker is the entrance; the connection to the site itself is left to a container.
-// Inside the container, Nautra runs the wasm written in Almide (api/) once for each check.
+// Inside the container, Nautra listens on a port and runs the wasm written in Almide (api/)
+// once for each request it is sent (nautra.toml).
 // A Worker's TCP sockets cannot connect to Cloudflare's own IP ranges, so checking a site
 // behind Cloudflare needs the container.
 // What DNS shows (dns.js) and the signing keys a site publishes (keys.js) are checked from
@@ -9,15 +10,16 @@ import { DurableObject } from "cloudflare:workers";
 import { checkDns } from "./dns.js";
 import { isIpAddress, normalizeHost, poolIndex } from "./host.js";
 import { checkKeys } from "./keys.js";
+import { readFailure, readReply } from "./probe.js";
 
-// The command run inside the container; the site's name is added at the end.
-// Nautra holds outbound connections to port 443 of addresses on the public internet (`public`
-// leaves out this machine, private networks and the cloud's metadata address) and memory to
-// 32 MiB (the probe runs in 8 MiB). `public` needs Nautra 0.2.0 or newer.
-const PROBE_COMMAND = [
-  "nautra", "run", "--allow-net", "public:443", "--memory", "32m", "--timeout", "30s", "/app/pqc-litmus-probe.wasm",
-];
-const PROBE_TIMEOUT_MS = 28000;              // past this, the probe's process is stopped
+// Where Nautra listens inside the container (`[invoke]` in nautra.toml). Each POST is one run
+// of the probe: the body is the site's name, the response is what the probe printed. What the
+// probe may do (outbound connections, memory, time) is in nautra.toml, not here.
+const PROBE_PORT = 8080;
+const PROBE_URL = "http://probe/";           // the name is not looked up: the port is the container's
+const PROBE_TIMEOUT_MS = 28000;              // Nautra stops a run at 25 s (nautra.toml); this is past that
+const READY_WITHIN_MS = 30000;               // how long a starting container is waited for
+const READY_EVERY_MS = 250;                  // how long between two asks whether Nautra is up
 const MAX_PARALLEL = 6;                      // checks one container runs at the same time
 const INACTIVITY_TIMEOUT_MS = 2 * 60 * 1000; // a container is stopped after 2 minutes unused
 const POOL_SIZE = 2;                         // the most containers running at once
@@ -152,28 +154,32 @@ export class Checker extends DurableObject {
       return json({ error: "The checker is busy. Wait a moment and try again", code: "busy" }, 503);
     }
     this.running++;
-    let text = "";
+    let reply;
     try {
-      // The Worker has already checked the shape of the site's name. It is passed as one
-      // argument, with no shell in between.
+      // The Worker has already checked the shape of the site's name. It is the whole body of
+      // the request and the whole of the probe's stdin: no command line and no shell reads it.
       // The probe cannot cut short a connection it is waiting on. A site that never answers
-      // is stopped here, process and all, by this deadline; nothing has been printed then.
-      const process = await container.exec([...PROBE_COMMAND, host], {
-        stderr: "ignore",
-        env: { HOME: "/home/nautra" },
+      // is stopped by Nautra at its deadline, which answers that it did so.
+      const res = await container.getTcpPort(PROBE_PORT).fetch(PROBE_URL, {
+        method: "POST",
+        body: host,
         signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
       });
-      const output = await process.output();
-      text = new TextDecoder().decode(output.stdout).trim();
-    } catch {
-      text = "";
+      reply = readReply(res.status, await res.text());
+    } catch (error) {
+      reply = readFailure(error);
     } finally {
       this.running--;
     }
 
+    // The probe did not run to its end for a reason that is not the site's: not remembered.
+    const failed = () =>
+      json({ error: "The check returned no result. Wait a moment and try again", code: "check_failed" }, 502);
+    if (reply.kind === "failed") return failed();
+
     let status;
     let body;
-    if (!text) {
+    if (reply.kind === "timeout") {
       status = 504;
       body = JSON.stringify({
         error: "The check did not finish in time. The site did not reply, or it cannot be reached from outside",
@@ -182,12 +188,9 @@ export class Checker extends DurableObject {
     } else {
       let data;
       try {
-        data = JSON.parse(text);
+        data = JSON.parse(reply.text);
       } catch {
-        return json(
-          { error: "The check returned no result. Wait a moment and try again", code: "check_failed" },
-          502,
-        );
+        return failed();
       }
       status = Number.isInteger(data.status) ? data.status : 502;
       delete data.status;
@@ -212,7 +215,7 @@ export class Checker extends DurableObject {
     if (!container.running) {
       // Without enableInternet the container cannot reach a site outside.
       // Holding outbound connections to port 443 of public addresses is Nautra's job inside it
-      // (--allow-net public:443).
+      // (`net` in nautra.toml).
       container.start({
         image: container.images.base,
         instance: this.env.INSTANCE_TYPE || "basic",
@@ -220,8 +223,20 @@ export class Checker extends DurableObject {
       });
     }
     await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
-    // `running` means only that a start was asked for, so one command is run to see it is ready.
-    const ready = await container.exec(["true"], { stdout: "ignore", stderr: "ignore" });
-    if ((await ready.exitCode) !== 0) throw new Error("container cannot run commands");
+    // `running` means only that a start was asked for. Nautra answers GET /ping once it
+    // listens, without running anything, so the port is asked until it does.
+    const port = container.getTcpPort(PROBE_PORT);
+    const until = Date.now() + READY_WITHIN_MS;
+    while (Date.now() < until) {
+      try {
+        const res = await port.fetch(`${PROBE_URL}ping`, { signal: AbortSignal.timeout(2000) });
+        await res.arrayBuffer();
+        if (res.ok) return;
+      } catch {
+        // Not listening yet.
+      }
+      await new Promise((resolve) => setTimeout(resolve, READY_EVERY_MS));
+    }
+    throw new Error("Nautra did not start listening in the container");
   }
 }

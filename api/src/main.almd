@@ -5,13 +5,18 @@
 //
 //   nautra run --allow-net public:443 pqc-litmus-probe.wasm HOST
 //
-// HOST is what a person typed (a name, a name with :443, or a URL). The
-// answer is one JSON object on one line of stdout, and the exit code is 0
+// HOST is what a person typed (a name, a name with :443, or a URL). With no
+// argument it is read from stdin: that is how it arrives when Nautra runs the
+// probe once for each request (`[invoke]` in worker/nautra.toml), the
+// request's body being the run's stdin.
+//
+// The answer is one JSON object on one line of stdout, and the exit code is 0
 // whenever that line was printed: `status` in it is 200 for a site that was
 // judged, 400 for input that is not a public host name, and 502 for a site
 // that was not reached or sent no certificate. Nothing about the host is
 // written to stderr.
 import env
+import io
 import json
 import self.judge
 import self.probe
@@ -32,7 +37,9 @@ effect fn answer(input: String) -> Value = match target.parse_host(input) {
   },
 }
 
+// The argument, as from a shell, or else what is on stdin. Nothing on either
+// is not a host name, and is answered as one.
 effect fn main() -> Unit = {
-  let input = list.first(env.args()) |> option.to_result("usage: pqc-litmus-probe HOST")!
+  let input = list.first(env.args()) ?? io.read_all()
   println(json.stringify(answer(input)!))
 }

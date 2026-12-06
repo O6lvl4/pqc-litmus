@@ -10,7 +10,7 @@ test("the host name is taken out of an address", () => {
   assert.match(normalizeHost("日本語.jp"), /^xn--/);
 });
 
-test("input that must not become a command's argument is not taken", () => {
+test("input that must not be handed to the probe is not taken", () => {
   for (const bad of [
     "", "localhost", "127.0.0.1", "10.0.0.1", "example.com:22", "http://example.com",
     "ftp://example.com", "user:pass@example.com", "example.com; rm -rf /", "$(id).example.com",

@@ -1,0 +1,22 @@
+# What the container runs: `nautra run -f nautra.toml` (Dockerfile).
+# Each POST the Worker sends is one run of the probe, from nothing: the site's
+# name is the request's body and the run's stdin, and what the probe prints is
+# the response. Nothing is kept from one check to the next.
+
+[agent]
+image = "pqc-litmus-probe.wasm"
+# Outbound connections: port 443 of addresses on the public internet, and
+# nothing else. `public` leaves out this machine, private networks and the
+# cloud's metadata address. It needs Nautra 0.2.0 or newer.
+net = ["public:443"]
+# The probe runs in 8 MiB.
+memory = "32m"
+# A site that never answers is stopped here, and the Worker is told so (a 500
+# with exit code 124). The Worker waits a little longer than this.
+timeout = "25s"
+
+[invoke]
+listen = "0.0.0.0:8080"
+# Nothing reaches a container's port but the Durable Object that owns the
+# container, and the Worker in front of it decides what is asked.
+open = true
