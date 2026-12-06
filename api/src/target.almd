@@ -12,6 +12,13 @@ let IP_LITERAL = "IP アドレスではなく、サイトの名前を入れて�
 
 let NOT_PUBLIC = "この名前は、インターネット上の公開アドレスに引けませんでした"
 
+// The word a program reads for each of the refusals above. The sentence is
+// for a person and may be reworded or translated; the word does not change.
+fn refusal_code(message: String) -> String =
+  if message == IP_LITERAL then "ip_address"
+  else if message == NOT_PUBLIC then "not_public"
+  else "invalid_url"
+
 // ---- the name ----
 
 fn is_digit(b: Int) -> Bool = b >= 48 and b <= 57

@@ -15,6 +15,13 @@ let NO_CERTIFICATE = "証明書を受け取れませんでした（TLS 1.2 に�
 
 let UNREADABLE_CERTIFICATE = "証明書を読み取れませんでした"
 
+// The word a program reads for each of the problems above. The sentence is
+// for a person and may be reworded or translated; the word does not change.
+fn site_code(problem: String) -> String =
+  if problem == NO_CERTIFICATE then "no_certificate"
+  else if problem == UNREADABLE_CERTIFICATE then "unreadable_certificate"
+  else "not_reached"
+
 // ---- key exchange ----
 
 type Kex = { name: String, pq: Bool }
@@ -154,6 +161,7 @@ fn failed_site(host: String, problem: String, kex: Kex?) -> Value = value.object
   ("host", value.string(host)),
   ("port", value.int(443)),
   ("error", value.string(problem)),
+  ("code", value.string(site_code(problem))),
   ("issuer", value.null()),
   ("leaf", value.null()),
   ("kex", kex_value(kex)),
@@ -184,6 +192,7 @@ fn judged_site(host: String, leaf: x509.Certificate, certs: List[x509.Certificat
     ("host", value.string(host)),
     ("port", value.int(443)),
     ("error", value.string("")),
+    ("code", value.string("")),
     ("issuer", option.map(list.first(cas), (ca) => issuer_value(ca)) ?? value.null()),
     ("leaf", leaf_value(leaf)),
     ("kex", kex_value(kex)),
@@ -234,5 +243,7 @@ fn report(host: String, checked_at: String, found: Findings) -> Value = {
   }
 }
 
-// The answer for input that was not probed at all.
-fn refusal(message: String) -> Value = value.object([("status", value.int(400)), ("error", value.string(message))])
+// The answer for input that was not probed at all: the sentence for a person,
+// and the word a program reads for it.
+fn refusal(message: String, code: String) -> Value =
+  value.object([("status", value.int(400)), ("error", value.string(message)), ("code", value.string(code))])

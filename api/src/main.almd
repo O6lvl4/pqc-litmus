@@ -25,9 +25,9 @@ effect fn probed(host: String, address: String, checked_at: String) -> Value = {
 }
 
 effect fn answer(input: String) -> Value = match target.parse_host(input) {
-  err(message) => judge.refusal(message),
+  err(message) => judge.refusal(message, target.refusal_code(message)),
   ok(host) => match target.resolve(host) {
-    err(_) => judge.refusal(target.NOT_PUBLIC),
+    err(_) => judge.refusal(target.NOT_PUBLIC, target.refusal_code(target.NOT_PUBLIC)),
     ok(address) => probed(host, address, datetime.to_iso(datetime.now()!))!,
   },
 }

@@ -22,6 +22,19 @@ export function normalizeHost(input) {
   return host;
 }
 
+// 入力が IP アドレスだったか。名前として読めなかった理由を、返事で言い分けるのに使う。
+export function isIpAddress(input) {
+  let s = String(input || "").trim().toLowerCase();
+  if (!s || s.length > 300) return false;
+  if (!/^[a-z][a-z0-9+.-]*:\/\//.test(s)) s = "https://" + s;
+  try {
+    const host = new URL(s).hostname;
+    return /^[0-9.]+$/.test(host) || host.startsWith("[");
+  } catch {
+    return false;
+  }
+}
+
 // 同じサイトは同じコンテナに回す（結果を覚えているのがコンテナごとなので）。
 export function poolIndex(host, size) {
   let h = 0;

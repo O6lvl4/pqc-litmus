@@ -199,6 +199,7 @@ test "a site that sent no certificate is a 502 that still tells the key exchange
   assert_eq(text(report, ["pem"]), "")
   let site = site_of(report)
   assert_eq(text(site, ["error"]), "証明書を受け取れませんでした（TLS 1.2 に対応していないサーバーです）")
+  assert_eq(text(site, ["code"]), "no_certificate")
   assert_eq(value.get(site, "issuer"), some(value.null()))
   assert_eq(value.get(site, "leaf"), some(value.null()))
   assert_eq(value.get(site, "chain"), some(value.array([])))
@@ -212,6 +213,7 @@ test "a site that was not reached is a 502 with every verdict unknown" {
   assert_eq(value.get_int(report, "status"), some(502))
   let site = site_of(report)
   assert_eq(text(site, ["error"]), "つながりませんでした")
+  assert_eq(text(site, ["code"]), "not_reached")
   assert_eq(value.get(site, "kex"), some(value.null()))
   assert_eq(value.get(site, "verdict"), some(value.object([("ca", value.string("unknown")), ("leaf", value.string("unknown")), ("kex", value.string("unknown"))])))
   // no reason given is the same as not reached
@@ -225,12 +227,22 @@ test "a chain with a certificate that cannot be read is a 502, not a guess" {
   let report = judge.report("example.com", "t", found(damaged, "", some(PQ)))
   assert_eq(value.get_int(report, "status"), some(502))
   assert_eq(text(site_of(report), ["error"]), "証明書を読み取れませんでした")
+  assert_eq(text(site_of(report), ["code"]), "unreadable_certificate")
   assert_eq(text(report, ["pem"]), "")
   assert_eq(text(site_of(judge.report("example.com", "t", found([bytes.from_string("not a certificate")], "", none))), ["error"]), "証明書を読み取れませんでした")
 }
 
-test "a refusal is a 400 with only the reason" {
-  assert_eq(judge.refusal("アドレスとして読めませんでした"), value.object([("status", value.int(400)), ("error", value.string("アドレスとして読めませんでした"))]))
+test "a refusal is a 400 with only the reason, as a sentence and as a word" {
+  assert_eq(
+    judge.refusal("アドレスとして読めませんでした", "invalid_url"),
+    value.object([("status", value.int(400)), ("error", value.string("アドレスとして読めませんでした")), ("code", value.string("invalid_url"))]),
+  )
+}
+
+test "each problem has a word a program can read" {
+  assert_eq(judge.site_code(judge.NOT_REACHED), "not_reached")
+  assert_eq(judge.site_code(judge.NO_CERTIFICATE), "no_certificate")
+  assert_eq(judge.site_code(judge.UNREADABLE_CERTIFICATE), "unreadable_certificate")
 }
 
 test "the Certificate message of a reply goes through to the same report" {

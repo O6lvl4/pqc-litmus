@@ -1,7 +1,7 @@
 // node --test で動かす。
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { normalizeHost, poolIndex } from "../src/host.js";
+import { isIpAddress, normalizeHost, poolIndex } from "../src/host.js";
 
 test("アドレスからホスト名だけを取り出す", () => {
   assert.equal(normalizeHost("example.com"), "example.com");
@@ -17,6 +17,15 @@ test("コマンドの引数にしてはいけない入力は受けない", () =>
     "--allow-net=*", "-example.com", "exa mple.com", "a".repeat(301),
   ]) {
     assert.equal(normalizeHost(bad), "", JSON.stringify(bad));
+  }
+});
+
+test("IP アドレスの入力を見分ける", () => {
+  for (const ip of ["127.0.0.1", "https://192.0.2.1/path", "10.0.0.1:443", "[::1]", "https://[2001:db8::1]/"]) {
+    assert.equal(isIpAddress(ip), true, ip);
+  }
+  for (const other of ["example.com", "www.example.co.jp:443", "not a host", "", "a".repeat(301)]) {
+    assert.equal(isIpAddress(other), false, JSON.stringify(other));
   }
 });
 

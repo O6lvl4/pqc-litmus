@@ -160,6 +160,12 @@ test "an IPv4 address is preferred, in the order the name gave them" {
   assert_eq(chosen(["2606:4700::1", "2606:4700::2"]), ok("2606:4700::1"))
 }
 
+test "each refusal has a word a program can read" {
+  assert_eq(target.refusal_code(target.UNREADABLE), "invalid_url")
+  assert_eq(target.refusal_code(target.IP_LITERAL), "ip_address")
+  assert_eq(target.refusal_code(target.NOT_PUBLIC), "not_public")
+}
+
 test "one address inside refuses the whole name" {
   assert_eq(chosen(["8.8.8.8", "127.0.0.1"]), err(target.NOT_PUBLIC))
   assert_eq(chosen(["127.0.0.1"]), err(target.NOT_PUBLIC))

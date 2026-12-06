@@ -7,7 +7,7 @@
 // ここから調べて、同じ返事に足す。
 import { DurableObject } from "cloudflare:workers";
 import { checkDns } from "./dns.js";
-import { normalizeHost, poolIndex } from "./host.js";
+import { isIpAddress, normalizeHost, poolIndex } from "./host.js";
 import { checkKeys } from "./keys.js";
 
 // コンテナの中で実行するコマンド。最後にサイトの名前を足して使う。
@@ -58,26 +58,35 @@ export default {
         headers: { ...cors, "access-control-allow-methods": "GET", "access-control-max-age": "86400" },
       });
     }
-    if (request.method !== "GET") return json({ error: "GET だけを受け付けます" }, 405, cors);
+    // error は人が読む文、code はプログラムが読む符号。文は直したり訳したりしてよいが、符号は変えない。
+    if (request.method !== "GET") return json({ error: "GET だけを受け付けます", code: "method_not_allowed" }, 405, cors);
 
     if (url.pathname === "/") {
       return json({ name: "pqc-litmus", usage: "/check?host=example.com" }, 200, cors);
     }
-    if (url.pathname !== "/check") return json({ error: "not found" }, 404, cors);
+    if (url.pathname !== "/check") return json({ error: "not found", code: "not_found" }, 404, cors);
 
     const host = normalizeHost(url.searchParams.get("host"));
+    if (!host && isIpAddress(url.searchParams.get("host"))) {
+      return json({ error: "IP アドレスではなく、サイトの名前を入れてください", code: "ip_address" }, 400, cors);
+    }
     if (!host) {
-      return json({ error: "アドレスを読み取れませんでした。www.example.co.jp のような形で入れてください" }, 400, cors);
+      return json(
+        { error: "アドレスを読み取れませんでした。www.example.co.jp のような形で入れてください", code: "invalid_url" },
+        400,
+        cors,
+      );
     }
 
     if (env.RATE_LIMITER) {
       const key = request.headers.get("cf-connecting-ip") || "unknown";
       const { success } = await env.RATE_LIMITER.limit({ key });
       if (!success) {
-        return json({ error: "回数の上限に達しました。1分ほど待ってから、もう一度試してください" }, 429, {
-          ...cors,
-          "retry-after": "60",
-        });
+        return json(
+          { error: "回数の上限に達しました。1分ほど待ってから、もう一度試してください", code: "rate_limited" },
+          429,
+          { ...cors, "retry-after": "60" },
+        );
       }
     }
 
@@ -91,7 +100,11 @@ export default {
         headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...cors },
       });
     } catch {
-      return json({ error: "調べる側の準備ができていません。少し待ってから、もう一度試してください" }, 503, cors);
+      return json(
+        { error: "調べる側の準備ができていません。少し待ってから、もう一度試してください", code: "not_ready" },
+        503,
+        cors,
+      );
     }
   },
 };
@@ -111,7 +124,7 @@ export class Checker extends DurableObject {
 
   async fetch(request) {
     const container = this.ctx.container;
-    if (!container) return json({ error: "コンテナが設定されていません" }, 500);
+    if (!container) return json({ error: "コンテナが設定されていません", code: "check_failed" }, 500);
 
     const url = new URL(request.url);
     const host = url.searchParams.get("host") || "";
@@ -133,7 +146,7 @@ export class Checker extends DurableObject {
 
     // コンテナ 1 つで同時に動かす確認の数を絞る。あふれた分は、待たせずに断る。
     if (this.running >= MAX_PARALLEL) {
-      return json({ error: "混み合っています。少し待ってから、もう一度試してください" }, 503);
+      return json({ error: "混み合っています。少し待ってから、もう一度試してください", code: "busy" }, 503);
     }
     this.running++;
     let text = "";
@@ -160,13 +173,17 @@ export class Checker extends DurableObject {
       status = 504;
       body = JSON.stringify({
         error: "時間内に調べ終わりませんでした。サイトから返事がないか、外からはつなげないサイトです",
+        code: "timeout",
       });
     } else {
       let data;
       try {
         data = JSON.parse(text);
       } catch {
-        return json({ error: "調べる処理が結果を返しませんでした。少し待ってから、もう一度試してください" }, 502);
+        return json(
+          { error: "調べる処理が結果を返しませんでした。少し待ってから、もう一度試してください", code: "check_failed" },
+          502,
+        );
       }
       status = Number.isInteger(data.status) ? data.status : 502;
       delete data.status;
