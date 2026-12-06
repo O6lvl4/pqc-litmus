@@ -1,10 +1,13 @@
-// .github/workflows/command.yml から呼ぶ。pqc-litmus が出した JSON を読んで、中身が崩れていないかを確かめる。
+// Called from .github/workflows/command.yml. Reads JSON that pqc-litmus wrote
+// with --lang ja and checks that nothing in it was damaged on the way.
 //
-//   node tests/command-smoke.mjs ファイル...                 崩れていたら失敗する
-//   node tests/command-smoke.mjs --report-only ファイル...   どう読めたかを出すだけ
+//   node tests/command-smoke.mjs FILE...                 fails when something is wrong
+//   node tests/command-smoke.mjs --report-only FILE...   only prints how each file read
 //
-// 確かめるのは、JSON として読めること、サイトが example.com と www.cloudflare.com の順に並んでいること
-// （-f のファイルが CRLF でも読めている）、日本語の文字（tool の全角かっこ）がそのまま入っていること。
+// It checks that the file parses as JSON, that the sites are example.com and
+// www.cloudflare.com in that order (so a -f list with CRLF line endings was
+// read), and that Japanese characters came through intact (the full-width
+// parenthesis in `tool`).
 import { readFileSync } from "node:fs";
 
 const args = process.argv.slice(2);
@@ -19,7 +22,7 @@ function decode(bytes) {
 
 function problems(report) {
   const found = [];
-  if (!report.tool.includes("（Go ")) found.push(`tool が崩れている: ${report.tool}`);
+  if (!report.tool.includes("（Go ")) found.push(`tool is damaged: ${report.tool}`);
   for (const site of report.sites) if (site.error) found.push(`${site.host}: ${site.error}`);
   return found;
 }
@@ -31,15 +34,15 @@ for (const file of files) {
   try {
     report = JSON.parse(text);
   } catch (error) {
-    console.log(`${file}: JSON として読めない（${encoding}）: ${error.message}`);
+    console.log(`${file}: not JSON (${encoding}): ${error.message}`);
     failed = true;
     continue;
   }
   const hosts = report.sites.map((site) => site.host).join(",");
   const found = problems(report);
-  if (!reportOnly && hosts !== "example.com,www.cloudflare.com") found.push(`サイトの並びが違う: ${hosts}`);
-  const kex = report.sites.map((site) => site.kex?.name ?? "なし").join(",");
-  console.log(`${file}: ${encoding}、${hosts}、鍵交換 ${kex}、${report.tool}`);
+  if (!reportOnly && hosts !== "example.com,www.cloudflare.com") found.push(`wrong sites: ${hosts}`);
+  const kex = report.sites.map((site) => site.kex?.name ?? "none").join(",");
+  console.log(`${file}: ${encoding}, ${hosts}, key exchange ${kex}, ${report.tool}`);
   for (const problem of found) console.log(`  ${problem}`);
   if (found.length > 0) failed = true;
 }

@@ -1,6 +1,7 @@
 name: command
 
-# pqc-litmus コマンドを、配っている OS の実機でテストして、ビルドしたものを1回動かす。
+# Tests the pqc-litmus command on a real machine of every OS it is released for,
+# then builds it and runs it once.
 on:
   push:
     branches: [main]
@@ -27,11 +28,11 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: stable
-      - name: テストを動かす
+      - name: Run the tests
         run: |
           go vet ./...
           go test ./...
-      - name: ビルドして動かす
+      - name: Build and run
         env:
           CGO_ENABLED: "0"
         run: |
@@ -39,17 +40,21 @@ jobs:
           go build -trimpath -ldflags "-s -w -X main.version=v0.0.0-ci" -o "$bin" ./cmd/pqc-litmus
           "$bin" --version
           "$bin" --dns --http3 example.com
-          # -f のファイルは、Windows で作ったもの（改行が CRLF）でも読める。
-          printf 'example.com\r\n# コメント\r\n\r\nwww.cloudflare.com\r\n' > "$RUNNER_TEMP/hosts.txt"
-          "$bin" -f "$RUNNER_TEMP/hosts.txt" --save-json "$RUNNER_TEMP/saved.json" --json > "$RUNNER_TEMP/stdout.json"
+          # A list written on Windows (CRLF line endings) can be read with -f.
+          # Japanese output is asked for here because it has characters outside
+          # ASCII, which is what breaks when an encoding goes wrong.
+          printf 'example.com\r\n# a comment\r\n\r\nwww.cloudflare.com\r\n' > "$RUNNER_TEMP/hosts.txt"
+          "$bin" --lang ja -f "$RUNNER_TEMP/hosts.txt" --save-json "$RUNNER_TEMP/saved.json" --json > "$RUNNER_TEMP/stdout.json"
           node tests/command-smoke.mjs "$RUNNER_TEMP/saved.json" "$RUNNER_TEMP/stdout.json"
-      - name: PowerShell から動かす（Windows）
+      - name: Run from PowerShell (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $bin = Join-Path $env:RUNNER_TEMP "pqc-litmus.exe"
           & $bin example.com
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # PowerShell の > で保存したものが、どう読めるかを出す（失敗にはしない）。
-          & $bin --json example.com > (Join-Path $env:RUNNER_TEMP "redirected.json")
+          & $bin --lang ja example.com
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Shows how output saved with PowerShell's > reads back. It does not fail the job.
+          & $bin --lang ja --json example.com > (Join-Path $env:RUNNER_TEMP "redirected.json")
           node tests/command-smoke.mjs --report-only (Join-Path $env:RUNNER_TEMP "redirected.json")

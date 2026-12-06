@@ -108,7 +108,7 @@ $ pqc-litmus example.com
 example.com
   Issuing CA                 Cloudflare TLS Issuing ECC CA 3 (key: P-256)
   March 15, 2027 change      affected; if the certificate stays as it is, Chrome will show a warning page from March 15, 2027
-  Server certificate key     P-256 (no deadline; Chrome strongly recommends moving)
+  Server certificate key     P-256 (no deadline; Chrome strongly recommends moving away from it)
   Key exchange               X25519MLKEM768
   Certificate expires        2027-02-22
 
@@ -149,7 +149,7 @@ $ pqc-litmus --all example.com
 example.com
   Issuing CA                 Cloudflare TLS Issuing ECC CA 3 (key: P-256)
   March 15, 2027 change      affected; if the certificate stays as it is, Chrome will show a warning page from March 15, 2027
-  Server certificate key     P-256 (no deadline; Chrome strongly recommends moving)
+  Server certificate key     P-256 (no deadline; Chrome strongly recommends moving away from it)
   Key exchange               X25519MLKEM768
   Certificate expires        2027-02-22
   DNSSEC signatures          example.com uses P-256 (algorithm 13), parent domain com uses P-256 (algorithm 13); no deadline is set for P-256 signatures

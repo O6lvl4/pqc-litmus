@@ -108,7 +108,7 @@ $ pqc-litmus example.com
 example.com
   Issuing CA                 Cloudflare TLS Issuing ECC CA 3 (key: P-256)
   March 15, 2027 change      affected; if the certificate stays as it is, Chrome will show a warning page from March 15, 2027
-  Server certificate key     P-256 (no deadline; Chrome strongly recommends moving)
+  Server certificate key     P-256 (no deadline; Chrome strongly recommends moving away from it)
   Key exchange               X25519MLKEM768
   Certificate expires        2027-02-22
 
@@ -149,7 +149,7 @@ $ pqc-litmus --all example.com
 example.com
   Issuing CA                 Cloudflare TLS Issuing ECC CA 3 (key: P-256)
   March 15, 2027 change      affected; if the certificate stays as it is, Chrome will show a warning page from March 15, 2027
-  Server certificate key     P-256 (no deadline; Chrome strongly recommends moving)
+  Server certificate key     P-256 (no deadline; Chrome strongly recommends moving away from it)
   Key exchange               X25519MLKEM768
   Certificate expires        2027-02-22
   DNSSEC signatures          example.com uses P-256 (algorithm 13), parent domain com uses P-256 (algorithm 13); no deadline is set for P-256 signatures
@@ -267,7 +267,7 @@ $ curl 'http://127.0.0.1:8787/check?host=example.com'
 | | Where | When it applies | Deadline | Who fixes it |
 | --- | --- | --- | --- | --- |
 | 1 | The key of the certificate authority (CA) that issued the certificate | It uses P-256 | March 15, 2027 (Chrome) | The CA. The site's side either chooses a different CA or waits for its provider to switch |
-| 2 | The server certificate's key | It uses P-256 | None. Chrome strongly recommends moving | The site's side |
+| 2 | The server certificate's key | It uses P-256 | None. Chrome strongly recommends moving away from it | The site's side |
 | 3 | Key exchange | It does not use X25519MLKEM768 | None. Chrome and Mozilla recommend it | The site's side. The server or libraries may need updating |
 | 4 | Signatures you create yourself | P-256 is used in JWT ES256, passkeys, code signing and so on | None. The browsers' announcements cover only web certificates | Your own company |
 | 5 | DNSSEC signatures | They are signed with P-256 (algorithm 13) | None | Whoever the domain's DNS is entrusted to. For the parent domain, its administrator |

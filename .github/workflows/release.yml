@@ -1,16 +1,19 @@
 name: release
 
-# v0.1.0 のようなタグを push すると、pqc-litmus の実行ファイルを作って、GitHub の Releases に置く。
-# Go も openssl も入っていないマシンでも、置いたファイルだけで動く。
-# 置いたあとで、それぞれの OS の実機に README の手順で取ってきて、動くことを確かめる。
-# すでに置いてあるものを確かめ直すときは、Actions の画面からタグを指定して動かす。
+# Pushing a tag such as v0.1.0 builds the pqc-litmus executables and puts them
+# on GitHub Releases. Each file runs on its own, on a machine with neither Go
+# nor openssl.
+# After they are published, each one is fetched on a real machine of its OS, the
+# way the README says to, and run.
+# To check a release that is already out, run this workflow from the Actions
+# page and give it the tag.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: 確かめ直すリリースのタグ（v0.1.0 など）
+        description: The tag of the release to check again (such as v0.1.0)
         required: true
 
 permissions:
@@ -28,11 +31,11 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: stable
-      - name: テストを動かす
+      - name: Run the tests
         run: |
           go vet ./...
           go test ./...
-      - name: 実行ファイルを作る
+      - name: Build the executables
         env:
           CGO_ENABLED: "0"
         run: |
@@ -42,7 +45,7 @@ jobs:
             name=pqc-litmus; [ "$os" = windows ] && name=pqc-litmus.exe
             GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=$TAG" \
               -o "build/$os-$arch/$name" ./cmd/pqc-litmus
-            # ファイルの名前にバージョンを入れない。releases/latest/download/ の URL が、いつも新しいものを指すようにするため。
+            # The file names carry no version, so that the releases/latest/download/ URLs always point at the newest.
             if [ "$os" = windows ]; then
               (cd "build/$os-$arch" && zip -q "../../dist/pqc-litmus_${os}_${arch}.zip" "$name")
             else
@@ -50,15 +53,15 @@ jobs:
             fi
           done
           (cd dist && sha256sum * > SHA256SUMS)
-      - name: Releases に置く
+      - name: Publish on Releases
         env:
           GH_TOKEN: ${{ github.token }}
           NOTES: |
-            Go を入れていないマシンでも、下のファイル1つで動きます。入れ方と使い方は、README の「コマンド」にあります。
-            https://github.com/${{ github.repository }}#コマンド
+            Each file below runs on its own, on a machine without Go. How to get it and use it is in the README:
+            https://github.com/${{ github.repository }}#command
         run: gh release create "$TAG" dist/* --title "$TAG" --notes "$NOTES" --generate-notes
 
-  # 置いたファイルを、README に書いた手順で取ってきて動かす。
+  # Fetches each published file the way the README says to, and runs it.
   try:
     needs: release
     if: ${{ !cancelled() && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
@@ -78,21 +81,21 @@ jobs:
     env:
       URL: https://github.com/${{ github.repository }}/releases/download/${{ inputs.tag || github.ref_name }}/${{ matrix.file }}
     steps:
-      - name: 取ってきて動かす（macOS と Linux）
+      - name: Fetch and run (macOS and Linux)
         if: runner.os != 'Windows'
         run: |
           curl -fsSL "$URL" | tar xz
           shown=$(./pqc-litmus --version)
           echo "$shown"
-          case "$shown" in "pqc-litmus $TAG"*) ;; *) echo "バージョンが違う"; exit 1 ;; esac
+          case "$shown" in "pqc-litmus $TAG"*) ;; *) echo "not the version that was released"; exit 1 ;; esac
           ./pqc-litmus example.com
-      - name: 取ってきて動かす（Windows の PowerShell）
+      - name: Fetch and run (Windows PowerShell)
         if: runner.os == 'Windows'
         shell: powershell
         run: |
           curl.exe -fsSLO $env:URL
           tar -xf ${{ matrix.file }}
           $shown = .\pqc-litmus.exe --version
-          if ($shown -notlike "pqc-litmus $env:TAG*") { Write-Output "バージョンが違う: $shown"; exit 1 }
+          if ($shown -notlike "pqc-litmus $env:TAG*") { Write-Output "not the version that was released: $shown"; exit 1 }
           .\pqc-litmus.exe example.com
           exit $LASTEXITCODE
