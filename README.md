@@ -67,6 +67,26 @@ $ go install github.com/O6lvl4/pqc-litmus/cmd/pqc-litmus@latest          # 入�
 $ go run github.com/O6lvl4/pqc-litmus/cmd/pqc-litmus@latest example.com  # 入れずに1回だけ動かす
 ```
 
+Go を入れていないマシンでは、[Releases](https://github.com/O6lvl4/pqc-litmus/releases/latest) に置いてある実行ファイルを使います。ファイル1つで動き、ほかに入れるものはありません。次は macOS（Apple シリコン）の例です。
+
+```
+$ curl -L https://github.com/O6lvl4/pqc-litmus/releases/latest/download/pqc-litmus_darwin_arm64.tar.gz | tar xz
+$ ./pqc-litmus example.com
+```
+
+ほかのマシンでは、ファイルの名前を次のものに替えます。
+
+| マシン | ファイル |
+| --- | --- |
+| macOS（Apple シリコン） | `pqc-litmus_darwin_arm64.tar.gz` |
+| macOS（Intel） | `pqc-litmus_darwin_amd64.tar.gz` |
+| Linux（x86-64） | `pqc-litmus_linux_amd64.tar.gz` |
+| Linux（ARM64） | `pqc-litmus_linux_arm64.tar.gz` |
+| Windows（x86-64） | `pqc-litmus_windows_amd64.zip` |
+| Windows（ARM64） | `pqc-litmus_windows_arm64.zip` |
+
+それぞれのファイルの SHA-256 は、同じ場所の `SHA256SUMS` にあります。macOS でブラウザーからダウンロードすると、macOS が開くのを止めることがあります。上の `curl` で取るか、`xattr -d com.apple.quarantine pqc-litmus` を実行してください。
+
 ```
 $ pqc-litmus example.com
 example.com

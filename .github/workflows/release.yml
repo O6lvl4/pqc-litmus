@@ -31,10 +31,11 @@ jobs:
             name=pqc-litmus; [ "$os" = windows ] && name=pqc-litmus.exe
             GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=$GITHUB_REF_NAME" \
               -o "build/$os-$arch/$name" ./cmd/pqc-litmus
+            # ファイルの名前にバージョンを入れない。releases/latest/download/ の URL が、いつも新しいものを指すようにするため。
             if [ "$os" = windows ]; then
-              (cd "build/$os-$arch" && zip -q "../../dist/pqc-litmus_${GITHUB_REF_NAME}_${os}_${arch}.zip" "$name")
+              (cd "build/$os-$arch" && zip -q "../../dist/pqc-litmus_${os}_${arch}.zip" "$name")
             else
-              tar -czf "dist/pqc-litmus_${GITHUB_REF_NAME}_${os}_${arch}.tar.gz" -C "build/$os-$arch" "$name"
+              tar -czf "dist/pqc-litmus_${os}_${arch}.tar.gz" -C "build/$os-$arch" "$name"
             fi
           done
           (cd dist && sha256sum * > SHA256SUMS)
