@@ -9,6 +9,8 @@ package main
 
 import (
 	"bufio"
+	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -20,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf16"
 )
 
 // version は、配るときに -ldflags "-X main.version=v0.1.0" で入れる。
@@ -194,20 +197,39 @@ func readHosts(o *options) ([]string, error) {
 	if o.file == "" {
 		return items, nil
 	}
-	f, err := os.Open(o.file)
+	raw, err := os.ReadFile(o.file)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	for scanner.Scan() {
-		line, _, _ := strings.Cut(scanner.Text(), "#")
+	for line := range strings.Lines(decodeText(raw)) {
+		line, _, _ = strings.Cut(line, "#")
 		if line = strings.TrimSpace(line); line != "" {
 			items = append(items, line)
 		}
 	}
-	return items, scanner.Err()
+	return items, nil
+}
+
+// decodeText は、ファイルの中身を文字列にする。Windows で作ったファイルは、先頭に BOM が付いていたり
+// （メモ帳）、UTF-16 だったり（PowerShell の > や Out-File）する。BOM がなければ UTF-8 として読む。
+func decodeText(raw []byte) string {
+	switch {
+	case bytes.HasPrefix(raw, []byte{0xEF, 0xBB, 0xBF}):
+		return string(raw[3:])
+	case bytes.HasPrefix(raw, []byte{0xFF, 0xFE}):
+		return decodeUTF16(raw[2:], binary.LittleEndian)
+	case bytes.HasPrefix(raw, []byte{0xFE, 0xFF}):
+		return decodeUTF16(raw[2:], binary.BigEndian)
+	}
+	return string(raw)
+}
+
+func decodeUTF16(raw []byte, order binary.ByteOrder) string {
+	units := make([]uint16, len(raw)/2)
+	for i := range units {
+		units[i] = order.Uint16(raw[2*i:])
+	}
+	return string(utf16.Decode(units))
 }
 
 func writeJSON(w io.Writer, report *Report) error {

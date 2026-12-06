@@ -12,6 +12,8 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -701,6 +703,32 @@ func TestArguments(t *testing.T) {
 		if err == nil || err.Error() != c.message {
 			t.Errorf("%q: %v", c.args, err)
 		}
+	}
+
+	// -f のファイルは、Windows で作ったものでも読める。
+	utf16le := []byte{0xFF, 0xFE}
+	utf16be := []byte{0xFE, 0xFF}
+	for _, r := range "b.example\r\n" {
+		utf16le = append(utf16le, byte(r), 0)
+		utf16be = append(utf16be, 0, byte(r))
+	}
+	for name, content := range map[string][]byte{
+		"改行が CRLF":               []byte("b.example\r\n# コメント\r\n\r\n  c.example  # 行の途中から\r\n"),
+		"BOM 付きの UTF-8（メモ帳）":     append([]byte{0xEF, 0xBB, 0xBF}, "b.example\nc.example"...),
+		"UTF-16（PowerShell の >）": append(utf16le, 'c', 0, '.', 0, 'e', 0, 'x', 0, 'a', 0, 'm', 0, 'p', 0, 'l', 0, 'e', 0),
+		"UTF-16（ビッグエンディアン）":      append(utf16be, 0, 'c', 0, '.', 0, 'e', 0, 'x', 0, 'a', 0, 'm', 0, 'p', 0, 'l', 0, 'e'),
+	} {
+		path := filepath.Join(t.TempDir(), "list.txt")
+		if err := os.WriteFile(path, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		hosts, err := readHosts(&options{hosts: []string{"a.example"}, file: path})
+		if err != nil || !reflect.DeepEqual(hosts, []string{"a.example", "b.example", "c.example"}) {
+			t.Errorf("%s: %q、%v", name, hosts, err)
+		}
+	}
+	if _, err := readHosts(&options{file: filepath.Join(t.TempDir(), "ない.txt")}); err == nil {
+		t.Error("ないファイルを読めたことになっている")
 	}
 
 	var stdout, stderr bytes.Buffer
