@@ -11,5 +11,8 @@ infra/.terraform/
 worker/.dev.vars
 *.tfvars
 
-__pycache__/
+# go build ./cmd/pqc-litmus で、ここにできる実行ファイル
+/pqc-litmus
+/pqc-litmus.exe
+
 .DS_Store

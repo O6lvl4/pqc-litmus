@@ -2,7 +2,7 @@
 // certificate authority in the chain uses an ECDSA P-256 key (which Chrome
 // stops trusting on 2027-03-15), and whether the server can exchange keys
 // with X25519MLKEM768. The rules are those of docs/pqc.js (`analyze`) and of
-// skills/pqc-litmus/scripts/pqc_litmus.py (`judge_site`).
+// cmd/pqc-litmus/tls.go (`judgeSite`).
 import base64
 import self.tls
 import self.x509

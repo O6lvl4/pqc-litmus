@@ -19,7 +19,7 @@
 | 使う人 | 入っているもの | 場所 |
 | --- | --- | --- |
 | コマンドを使わない人 | 確認用のページ | <https://o6lvl4.github.io/pqc-litmus/>（ソースは `web/`） |
-| コマンドを使う人 | サイトをまとめて確かめるスクリプト | `skills/pqc-litmus/scripts/pqc_litmus.py` |
+| コマンドを使う人 | サイトをまとめて確かめるコマンド | `cmd/pqc-litmus/`（Go） |
 | Claude Code を使う人 | 調べて報告と問い合わせの文面まで作るスキル | `skills/pqc-litmus/` |
 | 会社で続けて見ておきたい人 | 毎日確かめる GitHub Actions | `.github/workflows/pages.yml` と `domains.txt` |
 | 自分のところで API を動かしたい人 | アドレスだけで調べる API | `api/`、`worker/`、`infra/` |
@@ -43,7 +43,7 @@
 - メールを受けるサーバーの名前
 - HTTP/3 を案内しているか
 
-メールサーバー、SSH、HTTP/3 の鍵交換は、ページでは調べません。下のスクリプトで調べます。
+メールサーバー、SSH、HTTP/3 の鍵交換は、ページでは調べません。下のコマンドで調べます。
 
 ページのデザインは Figma Make で作ったもので、書き出したプロジェクトをそのまま `web/` に置いています（React と Vite）。API を呼ぶところだけを `web/src/api.ts` に分けてあります。証明書の中身を読んで判定するのは、ブラウザの中の `web/src/lib/pqc.js` です。
 
@@ -56,12 +56,19 @@ $ echo 'VITE_PQC_LITMUS_API=http://127.0.0.1:8787' > .env.local   # 手元の AP
 $ pnpm dev
 ```
 
-## スクリプト
+## コマンド
 
-Python 3 と `openssl` コマンドがあれば動きます。ほかに入れるものはありません。
+`pqc-litmus` は Go で書いてあります。`openssl` などの外のコマンドは使いません。入っている `openssl` のバージョンで結果が変わることがなく、どのマシンでも同じ鍵交換（X25519MLKEM768 を先頭に）を申し出ます。
+
+Go（1.26 以上）があれば、次のどちらかで動かせます。
 
 ```
-$ python3 skills/pqc-litmus/scripts/pqc_litmus.py example.com
+$ go install github.com/O6lvl4/pqc-litmus/cmd/pqc-litmus@latest          # 入れる
+$ go run github.com/O6lvl4/pqc-litmus/cmd/pqc-litmus@latest example.com  # 入れずに1回だけ動かす
+```
+
+```
+$ pqc-litmus example.com
 example.com
   証明書を出した認証局  Cloudflare TLS Issuing ECC CA 3（鍵は P-256）
   2027年3月15日の変更   当てはまる。証明書がこのままなら、2027年3月15日から Chrome で警告画面が出る
@@ -69,21 +76,20 @@ example.com
   鍵交換                X25519MLKEM768
   証明書の有効期限      2027-02-22
 
-使ったもの：OpenSSL 3.5.9
+使ったもの：pqc-litmus（Go 1.27.4）
 ```
 
 これは 2026年12月6日に取った結果です。
 
 | 使い方 | コマンド |
 | --- | --- |
-| いくつかのサイトを確かめる | `pqc_litmus.py example.com www.example.co.jp` |
-| ファイルに書いた一覧を確かめる | `pqc_litmus.py -f domains.txt` |
-| Markdown の表で出す | `pqc_litmus.py -f domains.txt --markdown` |
-| JSON で出す | `pqc_litmus.py -f domains.txt --json` |
-| 当てはまるサイトがあれば終了コードを 2 にする | `pqc_litmus.py -f domains.txt --strict` |
-| 使う openssl を指定する | `pqc_litmus.py --openssl /opt/homebrew/bin/openssl example.com` |
+| いくつかのサイトを確かめる | `pqc-litmus example.com www.example.co.jp` |
+| ファイルに書いた一覧を確かめる | `pqc-litmus -f domains.txt` |
+| Markdown の表で出す | `pqc-litmus -f domains.txt --markdown` |
+| JSON で出す | `pqc-litmus -f domains.txt --json` |
+| 当てはまるサイトがあれば終了コードを 2 にする | `pqc-litmus -f domains.txt --strict` |
 
-鍵交換（X25519MLKEM768）まで確かめるには、OpenSSL 3.5 以上が要ります。macOS に最初から入っている `openssl` は LibreSSL で、新しい鍵交換を申し出ません。その場合、認証局の鍵とサーバー証明書の鍵は判定し、鍵交換は「調べられない」と出します。
+TLS は Go の標準ライブラリでつなぎます。証明書チェーンが信頼できるかは確かめず、サーバーが送ってきた証明書をそのまま読みます。期限の切れた証明書のサイトでも、鍵の種類は出ます。HTTP/3 を調べるところだけ、[quic-go](https://github.com/quic-go/quic-go) を使っています。
 
 ### ほかの経路を調べる
 
@@ -94,13 +100,13 @@ P-256 と従来の方式の鍵交換は、Web の証明書のほかの場所で�
 | DNS | `--dns` | DNSSEC（DNS の答えに署名を付ける仕組み）の署名に使っている鍵の種類、証明書を出してよい認証局の指定（CAA）、HTTP/3 の案内 |
 | メール | `--mail` | メールを受けるサーバーの証明書と鍵交換。25番ポートにつないで調べる |
 | SSH | `--ssh` | サーバーが申し出ている鍵交換と、サーバーの鍵の種類。ログインはしない |
-| HTTP/3 | `--http3` | HTTP/3 の鍵交換が、耐量子暗号との組み合わせか。OpenSSL 3.5 以上が要る |
+| HTTP/3 | `--http3` | HTTP/3 の鍵交換が、耐量子暗号との組み合わせか |
 | 公開している署名用の鍵 | `--keys` | ログインや API のトークンに付ける署名の鍵の種類。サイトの `/.well-known/` の下の決まった場所を読む |
 | 上の5つ | `--all` | |
 | 証明書の発行記録（CT ログ） | `--ct` | そのドメインに出ている証明書の名前と認証局。忘れていたサブドメインも出る |
 
 ```
-$ python3 skills/pqc-litmus/scripts/pqc_litmus.py --all example.com
+$ pqc-litmus --all example.com
 example.com
   証明書を出した認証局  Cloudflare TLS Issuing ECC CA 3（鍵は P-256）
   2027年3月15日の変更   当てはまる。証明書がこのままなら、2027年3月15日から Chrome で警告画面が出る
@@ -119,7 +125,7 @@ example.com
 SSH のサーバーがあるところでは、次のように出ます。
 
 ```
-$ python3 skills/pqc-litmus/scripts/pqc_litmus.py --ssh github.com
+$ pqc-litmus --ssh github.com
   SSH の鍵交換          耐量子暗号との組み合わせを申し出ている（mlkem768x25519-sha256、sntrup761x25519-sha512、sntrup761x25519-sha512@openssh.com）
   SSH のサーバーの鍵    ssh-ed25519、ecdsa-sha2-nistp256（P-256。期限は決まっていない）、rsa-sha2-512、rsa-sha2-256、ssh-rsa
 ```
@@ -128,10 +134,10 @@ $ python3 skills/pqc-litmus/scripts/pqc_litmus.py --ssh github.com
 
 | 使い方 | コマンド |
 | --- | --- |
-| メールを送るときのサーバーなど、相手を決めて調べる | `pqc_litmus.py --starttls smtp smtp.example.com:587`（`imap` と `pop3` も使える） |
-| SSH のポートを指定する | `pqc_litmus.py --ssh --ssh-port 2222 example.com` |
-| DNS を引く先を替える | `pqc_litmus.py --dns --doh https://dns.google/resolve example.com` |
-| 発行記録から名前を集めて、まとめて確かめる | `pqc_litmus.py --ct --names-only example.co.jp > names.txt`、次に `pqc_litmus.py -f names.txt` |
+| メールを送るときのサーバーなど、相手を決めて調べる | `pqc-litmus --starttls smtp smtp.example.com:587`（`imap` と `pop3` も使える） |
+| SSH のポートを指定する | `pqc-litmus --ssh --ssh-port 2222 example.com` |
+| DNS を引く先を替える | `pqc-litmus --dns --doh https://dns.google/resolve example.com` |
+| 発行記録から名前を集めて、まとめて確かめる | `pqc-litmus --ct --names-only example.co.jp > names.txt`、次に `pqc-litmus -f names.txt` |
 
 使う前に知っておくことがあります。
 
@@ -148,7 +154,7 @@ $ python3 skills/pqc-litmus/scripts/pqc_litmus.py --ssh github.com
 /plugin install pqc-litmus@pqc-litmus
 ```
 
-入れたあとは、「example.co.jp が 3月15日の Chrome の変更に当てはまるか調べて」のように頼みます。スキルは上のスクリプトを動かして、次のものを作ります。
+入れたあとは、「example.co.jp が 3月15日の Chrome の変更に当てはまるか調べて」のように頼みます。スキルは上のコマンドを動かして、次のものを作ります。
 
 - 結論と、サイトごとの一覧表
 - 当てはまるサイトで次にすること
@@ -166,7 +172,7 @@ $ python3 skills/pqc-litmus/scripts/pqc_litmus.py --ssh github.com
 
 確かめた結果は、Actions の実行結果の Summary に表で出ます。確かめるのは、`main` に push したときと、毎日 9時23分ごろ（日本時間）です。
 
-公開の fork では、`domains.txt` と結果の表がだれにでも見えます。公開したくないアドレスは書かないでください。その場合は、スクリプトを手元か社内の CI で動かします。
+公開の fork では、`domains.txt` と結果の表がだれにでも見えます。公開したくないアドレスは書かないでください。その場合は、コマンドを手元か社内の CI で動かします。
 
 ## アドレスだけで調べる API
 
@@ -244,18 +250,18 @@ $ curl 'http://127.0.0.1:8787/check?host=example.com'
 
 日付が決まっているのは 1 だけです。2 から 8 は、P-256 を使っている場所と、鍵交換が従来の方式だけの場所を知るための項目です。
 
-ページが見るのは 1 から 3 と 5、それに 4 のうちサイトが公開している鍵です。スクリプトは、オプションを付けると 5 から 8 も見ます。4 のうちリポジトリの中で使っている場所は、スキルが検索して一覧にします。
+ページが見るのは 1 から 3 と 5、それに 4 のうちサイトが公開している鍵です。コマンドは、オプションを付けると 5 から 8 も見ます。4 のうちリポジトリの中で使っている場所は、スキルが検索して一覧にします。
 
 RSA の鍵を使う認証局は、Chrome の発表の対象に入っていません。Chrome が望ましいとしているのは、P-384 か、3072 ビット以上の RSA の鍵を使う認証局です。
 
 ## わからないこと
 
 - 「P-256 が破られた」と公式に言った人はいません。何が見つかったのかは公表されていません。このリポジトリは、Chrome が発表した日付に当てはまるかを確かめるだけです。
-- スクリプトが見るのは、スクリプトを動かした場所からつないだときに渡された証明書です。CDN は、つないできた相手や場所によって別の証明書を渡すことがあります。
-- 認証局の証明書が渡されなかったとき、ページは「認証局の鍵がわかりませんでした」と出します。スクリプトと API は、証明書に付いている署名から認証局の鍵の種類を推定して、推定であることを結果に書きます。
+- コマンドが見るのは、コマンドを動かした場所からつないだときに渡された証明書です。CDN は、つないできた相手や場所によって別の証明書を渡すことがあります。
+- 認証局の証明書が渡されなかったとき、ページは「認証局の鍵がわかりませんでした」と出します。コマンドと API は、証明書に付いている署名から認証局の鍵の種類を推定して、推定であることを結果に書きます。
 - DNS の結果は、公開の DNS から見えたものです。社内だけで使っている DNS の設定は見えません。
 - SSH でわかるのは、サーバーが申し出ている方式の一覧です。実際にどの方式を使うかは、つなぐ側との組み合わせで決まります。
-- HTTP/3 は、X25519MLKEM768 だけを申し出てつながるかどうかで判定しています。
+- HTTP/3 は、Web の証明書を調べるときと同じ鍵交換を申し出て、決まった方式で判定しています。
 - 証明書の発行記録（CT ログ）に出るのは、発行された証明書です。いまサーバーに入っている証明書とは限りません。
 - ページが署名用の鍵を探すのは、鍵の一覧の置き場所として決まっている場所だけです。別の場所で公開している鍵や、公開していない鍵（社内のサービスどうしで使う鍵など）は見つかりません。
 - 判定は、2026年12月の時点で公表されている内容に合わせています。発表の内容が変わったら、基準も変わります。
@@ -264,7 +270,7 @@ RSA の鍵を使う認証局は、Chrome の発表の対象に入っていませ
 
 ```
 $ node tests/test.mjs                       # 証明書を読んで判定する部分
-$ python3 -m unittest tests/test_script.py  # スクリプト
+$ go test ./...                             # pqc-litmus のコマンド
 $ cd worker && node --test                  # Worker の入力の確認と、DNS、署名用の鍵の読み取り
 $ cd api && almide test                     # Almide で書いた確認のプログラム
 ```

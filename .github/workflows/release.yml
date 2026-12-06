@@ -1,0 +1,44 @@
+name: release
+
+# v0.1.0 のようなタグを push すると、pqc-litmus の実行ファイルを作って、GitHub の Releases に置く。
+# Go も openssl も入っていないマシンでも、置いたファイルだけで動く。
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - name: テストを動かす
+        run: |
+          go vet ./...
+          go test ./...
+      - name: 実行ファイルを作る
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          mkdir -p dist
+          for target in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
+            os=${target%/*} arch=${target#*/}
+            name=pqc-litmus; [ "$os" = windows ] && name=pqc-litmus.exe
+            GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=$GITHUB_REF_NAME" \
+              -o "build/$os-$arch/$name" ./cmd/pqc-litmus
+            if [ "$os" = windows ]; then
+              (cd "build/$os-$arch" && zip -q "../../dist/pqc-litmus_${GITHUB_REF_NAME}_${os}_${arch}.zip" "$name")
+            else
+              tar -czf "dist/pqc-litmus_${GITHUB_REF_NAME}_${os}_${arch}.tar.gz" -C "build/$os-$arch" "$name"
+            fi
+          done
+          (cd dist && sha256sum * > SHA256SUMS)
+      - name: Releases に置く
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes

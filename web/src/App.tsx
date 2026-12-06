@@ -411,9 +411,9 @@ function Others({ result }: { result: Result }) {
         <Http3Fact dns={dns} keys={keys} />
       </dl>
       <p className="foot">
-        <span>メールサーバー、SSH、HTTP/3 の鍵交換は、スクリプトで調べられます。</span>
+        <span>メールサーバー、SSH、HTTP/3 の鍵交換は、コマンドで調べられます。</span>
         <a className="source-link" href={scriptUrl} target="_blank" rel="noreferrer">
-          <span>スクリプトの使い方</span>
+          <span>コマンドの使い方</span>
           <svg viewBox="0 0 16 16" aria-hidden="true">
             <path d="M6 3.5H3.5v9h9V10M8.5 3.5h4v4M12.2 3.8 7 9" />
           </svg>
