@@ -1,8 +1,15 @@
 # pqc-litmus
 
-自分のサイトが、Chrome の 2027年3月15日の変更に当てはまるかを確かめるためのリポジトリです。
+自分のサイトの証明書と鍵交換を確かめるためのリポジトリです。
 
-Chrome は 2026年12月3日に、P-256 という種類の鍵を使う認証局を、2027年3月15日から信頼しない予定だと発表しました。証明書がそのままなら、その日から Chrome でサイトを開くと、ページの代わりに警告画面が出ます。当てはまるかどうかは、サイトの証明書を出した認証局の鍵を見ればわかります。
+2026年12月2日、米政府の3つの機関（ONCD・NSA・CISA）が、米国の AI 企業から、いま使われている一部の暗号に影響する発見の開示を受けたと発表しました。何が見つかったのかは公表されていません。
+
+その翌日に Chrome が、P-256 という種類の鍵を使う認証局を、2027年3月15日から信頼しない予定だと発表しました。証明書がそのままなら、その日から Chrome でサイトを開くと、ページの代わりに警告画面が出ます。Web の証明書について日付が決まっているのは、いまのところこの変更だけです。
+
+このリポジトリは、自分のサイトがその日付に当てはまるかと、鍵交換が耐量子暗号との組み合わせになっているかを確かめます。
+
+出典：Joint Statement on Recent Advances in Cryptographic and Cybersecurity Capabilities（ONCD・NSA・CISA、2026年12月2日）
+<https://www.cisa.gov/news-events/news/joint-statement-recent-advances-cryptographic-and-cybersecurity-capabilities>
 
 出典：Keeping HTTPS Connections Safe in Chrome（Chrome Security Team、2026年12月3日）
 <https://blog.google/security/keeping-https-connections-safe-in-chrome/>

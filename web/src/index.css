@@ -744,6 +744,9 @@ details[open] .chevron:after {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+.notes .sources a {
+  margin-top: 0;
+}
 .error {
   display: flex;
   gap: 16px;

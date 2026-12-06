@@ -51,12 +51,12 @@ const copy = {
   affected: {
     title: "証明書を替える必要があります",
     body: (key: string, date: string, upper?: string) =>
-      `${upper ? `この証明書を出した認証局の鍵は ${key} ですが、その上にある認証局（${upper}）の鍵が P-256 です。` : `この証明書を出した認証局の鍵は ${key} です。`}Chrome は、P-256 の鍵を使う認証局を ${jaDate(date)}から信頼しない予定だと発表しています。証明書がいまのままなら、その日から Chrome でこのサイトを開くと警告画面が出ます。`,
+      `${upper ? `この証明書を出した認証局の鍵は ${key} ですが、その上にある認証局（${upper}）の鍵が P-256 です。` : `この証明書を出した認証局の鍵は ${key} です。`}米政府は 2026年12月2日に、いま使われている暗号に影響する発見が開示されたと発表しました。その翌日に Chrome が、P-256 の鍵を使う認証局を ${jaDate(date)}から信頼しない予定だと発表しています。証明書がいまのままなら、その日から Chrome でこのサイトを開くと警告画面が出ます。`,
   },
   not_affected: {
-    title: "Chrome の発表には当たりません",
+    title: "日付の決まった変更の対象ではありません",
     body: (key: string, date: string) =>
-      `この証明書を出した認証局の鍵は ${key} です。P-256 ではないので、${jaDate(date)}からの変更の対象ではありません。`,
+      `この証明書を出した認証局の鍵は ${key} です。米政府の 2026年12月2日の発表のあとで日付が決まったのは、P-256 の鍵を使う認証局についての変更です（Chrome が ${jaDate(date)}から信頼しない予定）。この認証局の鍵は P-256 ではないので、対象ではありません。`,
   },
   unknown: {
     title: "認証局の鍵がわかりませんでした",
@@ -222,6 +222,22 @@ function ResultView({ result }: { result: Result }) {
           で見られるものと同じです。サーバーが送ってきた証明書だけを見ていて、ブラウザが持っているルート認証局の証明書の鍵は見ていません。
         </p>
         <p>調べるのは接続の最初のやりとりだけで、ページの中身は取得しません。</p>
+        <p>
+          きっかけは、米政府の3つの機関（ONCD・NSA・CISA）が 2026年12月2日に出した共同声明です。米国の
+          AI
+          企業が、いま使われている一部の暗号に影響する発見を開示した、という内容でした。何が見つかったのかは公表されていません。Web
+          の証明書について日付を決めたのは、その翌日の Chrome の発表です。
+        </p>
+        <p className="sources">
+          出典：
+          <a href="https://www.cisa.gov/news-events/news/joint-statement-recent-advances-cryptographic-and-cybersecurity-capabilities">
+            米政府の共同声明
+          </a>
+          、
+          <a href="https://blog.google/security/keeping-https-connections-safe-in-chrome/">
+            Chrome の発表
+          </a>
+        </p>
         {articleUrl && <a href={articleUrl}>解説の記事</a>}
       </footer>
     </div>
