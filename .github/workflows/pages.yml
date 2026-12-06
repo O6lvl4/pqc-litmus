@@ -1,0 +1,45 @@
+name: pages
+
+# domains.txt のサイトを確かめて、結果の表と一緒に docs/ を GitHub Pages に出す。
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 0 * * *" # 毎日 9時23分（日本時間）
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: テストを動かす
+        run: node tests/test.js
+      - name: domains.txt のサイトを確かめる
+        run: |
+          openssl version
+          python3 skills/pqc-check/scripts/pqc_check.py -f domains.txt --markdown --save-json docs/report.json >> "$GITHUB_STEP_SUMMARY"
+          cat docs/report.json
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: docs
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>自分のサイトの証明書を確かめる｜pqc-check</title>
+<meta name="description" content="自分のサイトが、2027年3月15日からの Chrome の変更に当てはまるかを確かめるページです。証明書のファイルかコマンドの結果を入れると、やさしい言葉で読み解きます。">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <p class="kicker">pqc-check</p>
+    <h1>自分のサイトの証明書を確かめる</h1>
+    <p class="lead">Chrome は 2027年3月15日から、P-256 という種類の鍵を使う認証局を信頼しない予定です。自分のサイトが当てはまるかを、このページで確かめられます。</p>
+    <p class="countdown" id="countdown" hidden></p>
+  </div>
+</header>
+
+<main class="wrap">
+
+<section id="what" class="card">
+  <h2>何が起きるのか</h2>
+  <p>https で始まるサイトは、証明書という文書を使って、本物のサイトであることを示しています。証明書は、認証局という第三者が出しています。</p>
+  <p>Chrome は 2026年12月3日に、P-256 という種類の鍵を使う認証局を、2027年3月15日から信頼しない予定だと発表しました。証明書がそのままなら、その日から Chrome でサイトを開くと、ページの代わりに警告画面が出ます。</p>
+  <p>直すために、サイトを作り替える必要はありません。証明書を、別の種類の鍵を使う認証局のものに替えます。多くの場合、替える作業をするのは、サーバーや CDN を提供している会社です。</p>
+  <p class="note">「P-256 が破られた」と公式に言った人はいません。米政府は、差し迫った広範な脅威ではないと書いています。このページは、Chrome が発表した日付に自分のサイトが当てはまるかを確かめるためのものです。</p>
+  <p class="source">出典：Keeping HTTPS Connections Safe in Chrome（Chrome Security Team、2026年12月3日）<br>
+  <a href="https://blog.google/security/keeping-https-connections-safe-in-chrome/">https://blog.google/security/keeping-https-connections-safe-in-chrome/</a></p>
+</section>
+
+<section id="check" class="card">
+  <h2>確かめる</h2>
+  <p>方法は2つあります。どちらも、入れたデータはこのページの中で読むだけで、どこにも送りません。</p>
+
+  <div class="method">
+    <h3><span class="tag">方法1</span>ブラウザから証明書を保存して入れる</h3>
+    <p>何もインストールせずにできます。画面の言葉は Chrome 158 の日本語表示のものです。</p>
+    <ol class="steps">
+      <li>確かめたいサイトを Chrome で開きます。</li>
+      <li>アドレスバーの左端にあるアイコン（サイト情報を表示）を押します。</li>
+      <li>「この接続は保護されています」を押し、続けて「証明書は有効です」を押します。「証明書ビューア」という窓が開きます。</li>
+      <li>「詳細」を押し、下にある「エクスポート」を押します。</li>
+      <li>形式に「Base64 エンコード ASCII 形式の証明書チェーン」を選んで保存します。形式を選ばずに保存しても読めます。</li>
+      <li>保存したファイルを、下の枠に入れます。</li>
+    </ol>
+    <div class="drop" id="drop">
+      <label class="button" for="file">ファイルを選ぶ</label>
+      <input type="file" id="file" class="visually-hidden">
+      <span>この枠にファイルを置いても読めます。</span>
+    </div>
+    <p class="small">証明書は、サイトがだれにでも配っている公開の文書です。パスワードや秘密鍵は入っていません。</p>
+  </div>
+
+  <div class="method">
+    <h3><span class="tag">方法2</span>コマンドの結果を貼る</h3>
+    <p>鍵交換までわかります。Mac には openssl というコマンドが最初から入っています。コマンドを使ったことがなければ、詳しい人に頼んで、出てきた文字をもらってください。</p>
+    <ol class="steps">
+      <li>
+        <label for="host">確かめたいサイトのアドレスを入れます。</label>
+        <input type="text" id="host" inputmode="url" autocomplete="off" spellcheck="false" placeholder="例：www.example.co.jp">
+        <p class="small error" id="host-error" hidden>アドレスを読み取れませんでした。www.example.co.jp のような形で入れてください。</p>
+      </li>
+      <li>
+        下のコマンドをコピーします。
+        <div class="copybox">
+          <code id="command">（アドレスを入れると、ここにコマンドが出ます）</code>
+          <button type="button" class="button ghost" id="copy-command" disabled>コピー</button>
+        </div>
+      </li>
+      <li>Mac なら「ターミナル」というアプリを開き、コマンドを貼って Enter キーを押します。</li>
+      <li>
+        <label for="output">出てきた文字を全部コピーして、ここに貼ります。</label>
+        <textarea id="output" rows="7" spellcheck="false" placeholder="ここに貼ります"></textarea>
+        <div class="row">
+          <button type="button" class="button" id="read-output">読み解く</button>
+          <button type="button" class="button ghost" id="load-sample">例を入れてみる</button>
+        </div>
+      </li>
+    </ol>
+    <p class="small">curl の結果（<code>curl -sv https://サイト -o /dev/null</code> の出力）を貼っても読めます。</p>
+  </div>
+</section>
+
+<section id="result" class="card" hidden aria-live="polite">
+  <h2>結果</h2>
+  <div id="result-body"></div>
+</section>
+
+<section id="next" class="card" hidden>
+  <h2>次にすること</h2>
+  <div id="next-body"></div>
+</section>
+
+<section id="browser" class="card">
+  <h2>いま使っているブラウザの鍵交換</h2>
+  <p>ブラウザの側が新しい鍵交換で通信できているかを確かめます。ボタンを押すと、Cloudflare のサーバーに1回つなぎます。表示するのは、鍵交換と TLS のバージョンだけです。</p>
+  <button type="button" class="button ghost" id="check-browser">確かめる</button>
+  <div id="browser-result" aria-live="polite"></div>
+</section>
+
+<section id="report" class="card" hidden>
+  <h2>定期的に確かめているサイト</h2>
+  <p id="report-meta" class="small"></p>
+  <div class="tablewrap"><table id="report-table"></table></div>
+  <p class="small">この表は、リポジトリの <code>domains.txt</code> に書いたサイトを、GitHub Actions が毎日確かめた結果です。リポジトリを fork して <code>domains.txt</code> を書き換えると、自社のサイトの一覧になります。</p>
+</section>
+
+<section id="company" class="card">
+  <h2>自社のサイトをまとめて確かめる</h2>
+  <p>サイトがいくつもある場合や、続けて見ておきたい場合は、リポジトリに入っているものを使えます。</p>
+  <ul>
+    <li>スクリプト：サイトの一覧を渡すと、認証局の鍵、サーバー証明書の鍵、鍵交換を表にします。</li>
+    <li>Claude Code のスキル：調べた結果の説明と、問い合わせの文面までを頼めます。</li>
+    <li>GitHub Actions：毎日確かめて、このページと同じ形の表にします。</li>
+  </ul>
+  <p><a href="https://github.com/O6lvl4/pqc-check">https://github.com/O6lvl4/pqc-check</a></p>
+</section>
+
+<section id="words" class="card">
+  <h2>言葉の説明</h2>
+  <dl class="words">
+    <dt>証明書</dt>
+    <dd>「この公開鍵はこのサイトのものです」と第三者が署名した文書です。サイトは、つないできた相手にこれを渡します。</dd>
+    <dt>認証局</dt>
+    <dd>証明書に署名する第三者です。ブラウザは信頼する認証局を決めていて、そこにつながらない証明書のサイトには警告を出します。</dd>
+    <dt>ルート認証局、中間認証局、サーバー証明書</dt>
+    <dd>ルート認証局は、ブラウザが直接信頼している認証局です。中間認証局は、ルート認証局から証明書を受けて、サイトに証明書を出します。サイトが受けた証明書がサーバー証明書です。このつながりを証明書チェーンと呼びます。</dd>
+    <dt>鍵と署名</dt>
+    <dd>鍵は、暗号の計算に使う値です。認証局やサーバーの鍵は、公開鍵と秘密鍵の2つで1組になっています。署名は、文書に対して秘密鍵で作るデータです。秘密鍵の持ち主にしか作れず、本物かどうかは公開鍵があればだれでも確かめられます。</dd>
+    <dt>P-256</dt>
+    <dd>楕円曲線暗号という方式で使う、鍵の種類の1つです。米国の標準で、世界中のサイトの証明書で使われています。P-384 は、同じ系列で鍵が長いものです。</dd>
+    <dt>RSA</dt>
+    <dd>楕円曲線暗号とは別の、公開鍵と秘密鍵を使う暗号の方式です。Chrome の発表の対象には入っていません。</dd>
+    <dt>鍵交換</dt>
+    <dd>ブラウザとサーバーが、通信の暗号化に使う鍵を決める手順です。名前に交換とありますが、鍵を取り替えるわけではありません。途中で通信を見ている人には知られずに、両方が同じ鍵を持つようにします。</dd>
+    <dt>耐量子暗号と X25519MLKEM768</dt>
+    <dd>耐量子暗号は、量子コンピュータでも解けないと考えられている暗号です。X25519MLKEM768 は、従来の方式（X25519）と耐量子暗号の方式（ML-KEM）の両方を使う鍵交換です。片方が破られても、もう片方が残っていれば通信の中身は読めません。</dd>
+  </dl>
+</section>
+
+<section id="about" class="card">
+  <h2>このページについて</h2>
+  <h3>判定の基準</h3>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>見るところ</th><th>当てはまる条件</th><th>期限</th></tr></thead>
+      <tbody>
+        <tr><td>証明書を出した認証局の鍵</td><td>P-256 を使っている</td><td>2027年3月15日（Chrome）</td></tr>
+        <tr><td>サーバー証明書の鍵</td><td>P-256 を使っている</td><td>なし。Chrome は移すことを強く勧めている</td></tr>
+        <tr><td>鍵交換</td><td>X25519MLKEM768 を使っていない</td><td>なし。Chrome と Mozilla が勧めている</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <h3>このページでわからないこと</h3>
+  <ul>
+    <li>ブラウザから保存した証明書は、そのブラウザが受け取ったものです。サーバーは、つないできた相手によって別の証明書を渡すことがあります。</li>
+    <li>ファイルに認証局の証明書が入っていないときは、証明書に付いている署名の長さから、認証局の鍵の種類を判断しています。</li>
+    <li>自社のプログラムの中で使っている署名（JWT、パスキー、コード署名など）は、このページでは調べられません。</li>
+  </ul>
+  <h3>データの扱い</h3>
+  <p>入れたファイルと貼った文字は、ブラウザの中で読むだけで、外へ送りません。外へつなぐのは、「いま使っているブラウザの鍵交換」のボタンを押したときだけです。</p>
+  <p class="small">ソースコード：<a href="https://github.com/O6lvl4/pqc-check">https://github.com/O6lvl4/pqc-check</a></p>
+</section>
+
+</main>
+
+<script src="pqc.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
