@@ -1,6 +1,9 @@
 {
   "title": "pqc-litmus | サイトの証明書と鍵交換を確かめる",
   "description": "サイトURLを入力するだけで、証明書の認証局鍵と鍵交換方式を確認できます。米政府の発表のあとに日付が決まった変更の対象かどうかを、手早く把握できます。",
+  "openGraph": {
+    "image": "https://o6lvl4.github.io/pqc-litmus/og.png"
+  },
   "robots": {
     "index": false
   },

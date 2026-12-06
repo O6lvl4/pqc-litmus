@@ -1,0 +1,128 @@
+<!doctype html>
+<!--
+  SNS などに貼ったときに出る画像（web/public/og.png、1200×630）のもと。
+  文字や色を変えたら、Chrome で撮り直す:
+
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new \
+      --hide-scrollbars --force-device-scale-factor=1 --window-size=1200,630 \
+      --screenshot=web/public/og.png "file://$PWD/web/og/og-image.html"
+
+  色は web/src/index.css の明るい画面の値と同じ。
+-->
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+      }
+      body {
+        width: 1200px;
+        height: 630px;
+        padding: 88px 96px 0;
+        overflow: hidden;
+        color: #0b1628;
+        background: #f6f7f9;
+        font-family: -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 0.17em;
+        font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+        font-size: 128px;
+        font-weight: 700;
+        letter-spacing: -0.04em;
+        line-height: 1;
+      }
+      .brand > span:first-child {
+        color: #5a6678;
+        font-weight: 500;
+      }
+      .strip {
+        display: flex;
+        width: 1.22em;
+        height: 0.42em;
+        justify-content: flex-end;
+        gap: 0.07em;
+        padding: 0.075em;
+        border: 0.03em solid #c3ccda;
+        border-radius: 0.11em;
+        background: #fff;
+      }
+      .strip i {
+        width: 0.25em;
+        border-radius: 0.045em;
+      }
+      .strip i:first-child {
+        background: #cc9a2a;
+      }
+      .strip i:last-child {
+        background: #3b8c65;
+      }
+      h1 {
+        margin-top: 34px;
+        font-size: 50px;
+        font-weight: 720;
+        letter-spacing: -0.02em;
+        line-height: 1.4;
+      }
+      h1 strong {
+        color: #2855f6;
+        font-weight: 760;
+      }
+      .form {
+        display: flex;
+        gap: 14px;
+        margin-top: 58px;
+      }
+      .form span {
+        display: flex;
+        width: 690px;
+        height: 92px;
+        align-items: center;
+        padding: 0 30px;
+        color: #8d96a6;
+        border: 2px solid #c3ccda;
+        border-radius: 12px;
+        background: #fff;
+        font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+        font-size: 30px;
+      }
+      .form b {
+        display: flex;
+        width: 220px;
+        height: 92px;
+        align-items: center;
+        justify-content: center;
+        color: #fff;
+        border-radius: 12px;
+        background: #2855f6;
+        font-size: 32px;
+        font-weight: 700;
+      }
+      .address {
+        position: absolute;
+        right: 96px;
+        bottom: 54px;
+        color: #5a6678;
+        font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+        font-size: 24px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="brand">
+      <span>pqc</span>
+      <span class="strip"><i></i><i></i></span>
+      <span>litmus</span>
+    </div>
+    <h1>サイトの証明書と鍵交換を<strong>確かめる</strong></h1>
+    <div class="form">
+      <span>https://example.com</span>
+      <b>確かめる</b>
+    </div>
+    <p class="address">o6lvl4.github.io/pqc-litmus</p>
+  </body>
+</html>
