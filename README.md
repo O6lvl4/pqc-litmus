@@ -99,7 +99,7 @@ On other machines, replace the file name with one of the following. At every rel
 | Windows (x86-64) | `pqc-litmus_windows_amd64.zip` |
 | Windows (ARM64) | `pqc-litmus_windows_arm64.zip` |
 
-The SHA-256 of each file is in `SHA256SUMS` in the same place. If you download a file with a browser on macOS, macOS may stop it from opening. Fetch it with the `curl` command above, or run `xattr -d com.apple.quarantine pqc-litmus`.
+Besides the executable, each downloaded file holds `pqc-litmus-licenses.txt`, the license texts of the software built into the executable. The SHA-256 of each file is in `SHA256SUMS` in the same place. If you download a file with a browser on macOS, macOS may stop it from opening. Fetch it with the `curl` command above, or run `xattr -d com.apple.quarantine pqc-litmus`.
 
 Output is in English by default. With `--lang ja`, or when the `LANG` environment variable starts with `ja` (such as `ja_JP.UTF-8`), it is in Japanese.
 
@@ -129,6 +129,8 @@ This result was taken on December 6, 2026.
 The text inside the JSON (error reasons, the names of key types and so on) also changes with the output language. When you read the JSON from a script, add `--lang en` to fix the language. The names and order of the fields do not change with the language.
 
 TLS connections are made with Go's standard library. The command does not verify whether the certificate chain is trusted; it reads the certificates the server sent as they are. Even for a site with an expired certificate, it shows the key types. Only the part that checks HTTP/3 uses [quic-go](https://github.com/quic-go/quic-go).
+
+The command connects straight to the site's port 443. It does not go through a proxy, even when `HTTPS_PROXY` is set. On a network where a proxy is the only way out, the output says "could not connect" or "no reply in time". Run the command on a machine that can connect directly, or use the check page. Only the lookups made over HTTPS (`--dns`, `--keys` and `--ct`) go through the proxy. On a network where a device in between decrypts and inspects TLS, the certificate the command reads is the one that device made, not the site's.
 
 ### Checking other routes
 
@@ -180,7 +182,7 @@ Both results were taken on December 6, 2026. The SSH example shows only the SSH 
 
 There are some things to know before you use these.
 
-- `--ssh` and `--mail` connect to port 22 and port 25 of the target server. Use them only on your own company's servers, or on servers you have been told you may check.
+- `--ssh`, `--mail` and `--starttls` connect to ports of the target server other than 443: port 22, port 25, and the port you give. Use them only on your own company's servers, or on servers you have been told you may check.
 - `--dns` and `--mail` send the names being checked to a public DNS service (`cloudflare-dns.com` by default). `--ct` sends the domain name to crt.sh.
 - Port 25 is sometimes blocked on the way out of home and office connections. In that case the output says "could not connect". It is not a problem on the server's side.
 - crt.sh sometimes returns no answer when it is busy. If the CA's key is shown as "could not be looked up", wait a while and try again. Even for the same domain, the number of names sometimes changed from one lookup to the next (30 and 19 when tried with nic.ad.jp on December 6, 2026). To check that nothing is missing, look it up again.
@@ -285,6 +287,7 @@ CAs that use RSA keys are not covered by Chrome's announcement. What Chrome desc
 
 - No one has officially said "P-256 has been broken". What was found has not been made public. This repository only checks whether a site is affected by the date Chrome announced.
 - What the command sees is the certificate that was served when it connected from the place where the command was run. A CDN may serve a different certificate depending on who connects and from where.
+- A server can hold more than one certificate and choose one by what the connecting side says it accepts. On December 7, 2026, www.google.com served a certificate issued by WE2 (a P-256 key) to the command, and one issued by WR2 (an RSA key) to a client that said it accepts only RSA signatures. The command and the page say they accept both kinds, as browsers do. The verdict is about the certificate they were given.
 - When the certificate of the certificate authority (CA) is not served, the page shows "Could not tell the CA's key". The command and the API infer the type of the CA's key from the signature on the certificate, and state in the result that it is an inference.
 - The DNS results are what was visible from public DNS. DNS settings used only inside a company are not visible.
 - What SSH shows is the list of methods the server offers. Which method is actually used is decided by the combination with the connecting side.
@@ -313,3 +316,5 @@ The tests do not connect to the outside. `tests/samples/` contains `openssl` and
 ## License
 
 MIT
+
+The executables in Releases contain Go's standard library, [quic-go](https://github.com/quic-go/quic-go) and the `golang.org/x` modules. From v0.2.1 on, their license texts are in `pqc-litmus-licenses.txt` inside each downloaded file. `scripts/licenses.sh` writes that file.

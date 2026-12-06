@@ -9,7 +9,7 @@
     {
       "name": "pqc-litmus",
       "description": "Checks your sites' certificates and key exchange, and reports whether Chrome's change of March 15, 2027 (no longer trusting certificate authorities that use P-256 keys) applies to them",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "author": {
         "name": "O6lvl4"
       },

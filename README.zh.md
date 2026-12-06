@@ -99,7 +99,7 @@ $ ./pqc-litmus example.com
 | Windows（x86-64） | `pqc-litmus_windows_amd64.zip` |
 | Windows（ARM64） | `pqc-litmus_windows_arm64.zip` |
 
-各文件的 SHA-256 在同一位置的 `SHA256SUMS` 中。在 macOS 上用浏览器下载时，macOS 有时会阻止打开文件。请用上面的 `curl` 下载，或者执行 `xattr -d com.apple.quarantine pqc-litmus`。
+下载的文件里，除了可执行文件，还有 `pqc-litmus-licenses.txt`，是可执行文件中所含软件的许可证文本。各文件的 SHA-256 在同一位置的 `SHA256SUMS` 中。在 macOS 上用浏览器下载时，macOS 有时会阻止打开文件。请用上面的 `curl` 下载，或者执行 `xattr -d com.apple.quarantine pqc-litmus`。
 
 输出默认为英语；加上 `--lang ja`，或环境变量 `LANG` 以 `ja` 开头（如 `ja_JP.UTF-8`）时，输出为日语。下面是英语输出的例子。
 
@@ -129,6 +129,8 @@ Checked with: pqc-litmus (Go 1.27.4)
 JSON 中的文字（错误原因、密钥类型的名称等）也会随输出的语言变化。用脚本读取 JSON 时，请加上 `--lang en` 固定语言。字段的名称和顺序不随语言变化。
 
 TLS 连接使用 Go 的标准库。不验证证书链是否可信，直接读取服务器发来的证书。即使网站的证书已过期，也会显示密钥类型。只有检查 HTTP/3 的部分使用了 [quic-go](https://github.com/quic-go/quic-go)。
+
+命令直接连接网站的 443 号端口。即使设置了 `HTTPS_PROXY`，也不经过代理。在只能通过代理访问外部的网络中，会显示“could not connect”或“no reply in time”。请在可以直接连接的机器上运行，或者使用检查页面。只有通过 HTTPS 获取的部分（`--dns`、`--keys`、`--ct`）会经过代理。在中间设备解密并检查 TLS 的网络中，命令读到的是该设备生成的证书，而不是网站的证书。
 
 ### 检查其他途径
 
@@ -180,7 +182,7 @@ $ pqc-litmus --ssh github.com
 
 使用前有几点需要了解。
 
-- `--ssh` 和 `--mail` 会连接对方服务器的 22 号或 25 号端口。请只用于自己公司的服务器，或者已获准检查的服务器。
+- `--ssh`、`--mail` 和 `--starttls` 会连接对方服务器 443 号以外的端口：22 号、25 号，以及你指定的端口。请只用于自己公司的服务器，或者已获准检查的服务器。
 - `--dns` 和 `--mail` 会把要检查的名称发送给公共 DNS（默认是 `cloudflare-dns.com`）。`--ct` 会把域名发送给 crt.sh。
 - 25 号端口在家庭或公司的网络中，有时在出口处被封锁。这时会显示“could not connect”。这不是服务器一方的问题。
 - crt.sh 在繁忙时有时不返回结果。如果 CA 的密钥显示为“could not be looked up”，请过一段时间再试。即使是同一个域名，每次查询得到的名称数量也出现过不同（2026年12月6日用 nic.ad.jp 试验时，分别是 30 个和 19 个）。是否有遗漏，请重新查询确认。
@@ -285,6 +287,7 @@ $ curl 'http://127.0.0.1:8787/check?host=example.com'
 
 - 没有人正式说过“P-256 已被攻破”。具体发现了什么，没有公布。这个仓库只检查是否受 Chrome 公布的日期影响。
 - 命令看到的，是从运行命令的地方连接时收到的证书。CDN 有时会根据连接方及其所在位置，给出不同的证书。
+- 服务器可以持有多张证书，并根据连接方声明接受的方式选择其中一张。2026年12月7日试验时，www.google.com 给命令的是 WE2（密钥为 P-256）颁发的证书，给只声明接受 RSA 签名的客户端的是 WR2（密钥为 RSA）颁发的证书。命令和页面与浏览器一样，声明两种都接受。判定针对的是当时收到的证书。
 - 没有收到证书颁发机构（CA）的证书时，页面会显示“未能确定 CA 的密钥”。命令和 API 会根据证书上的签名推断 CA 的密钥类型，并在结果中写明这是推断。
 - DNS 的结果是从公共 DNS 看到的内容。只在公司内部使用的 DNS 设置看不到。
 - SSH 能了解到的，是服务器提出的方式的列表。实际使用哪种方式，取决于与连接方的组合。
@@ -313,3 +316,5 @@ $ cd api && almide test                     # 用 Almide 编写的检查程序
 ## 许可证
 
 MIT
+
+Releases 中的可执行文件包含 Go 的标准库、[quic-go](https://github.com/quic-go/quic-go) 和 `golang.org/x` 的模块。从 v0.2.1 起，它们的许可证文本在下载文件内的 `pqc-litmus-licenses.txt` 中。该文件由 `scripts/licenses.sh` 生成。

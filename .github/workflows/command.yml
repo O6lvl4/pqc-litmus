@@ -5,9 +5,9 @@ name: command
 on:
   push:
     branches: [main]
-    paths: ["cmd/**", "go.mod", "go.sum", "tests/command-smoke.mjs", ".github/workflows/command.yml"]
+    paths: ["cmd/**", "go.mod", "go.sum", "scripts/**", "tests/command-smoke.mjs", ".github/workflows/command.yml"]
   pull_request:
-    paths: ["cmd/**", "go.mod", "go.sum", "tests/command-smoke.mjs", ".github/workflows/command.yml"]
+    paths: ["cmd/**", "go.mod", "go.sum", "scripts/**", "tests/command-smoke.mjs", ".github/workflows/command.yml"]
   workflow_dispatch:
 
 permissions:
@@ -46,6 +46,13 @@ jobs:
           printf 'example.com\r\n# a comment\r\n\r\nwww.cloudflare.com\r\n' > "$RUNNER_TEMP/hosts.txt"
           "$bin" --lang ja -f "$RUNNER_TEMP/hosts.txt" --save-json "$RUNNER_TEMP/saved.json" --json > "$RUNNER_TEMP/stdout.json"
           node tests/command-smoke.mjs "$RUNNER_TEMP/saved.json" "$RUNNER_TEMP/stdout.json"
+      # A release is built on Linux and puts this file into every archive. Running
+      # it here finds a module whose license cannot be read before a tag is pushed.
+      - name: Collect the license texts
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          scripts/licenses.sh > "$RUNNER_TEMP/pqc-litmus-licenses.txt"
+          grep -c '^Copyright' "$RUNNER_TEMP/pqc-litmus-licenses.txt"
       - name: Run from PowerShell (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

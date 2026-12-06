@@ -45,11 +45,14 @@ jobs:
             name=pqc-litmus; [ "$os" = windows ] && name=pqc-litmus.exe
             GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=$TAG" \
               -o "build/$os-$arch/$name" ./cmd/pqc-litmus
+            # The licenses of what is built into the executable go into the archive beside it.
+            # The name is not LICENSE, so that unpacking does not write over a file of the person's own.
+            GOOS=$os GOARCH=$arch scripts/licenses.sh > "build/$os-$arch/pqc-litmus-licenses.txt"
             # The file names carry no version, so that the releases/latest/download/ URLs always point at the newest.
             if [ "$os" = windows ]; then
-              (cd "build/$os-$arch" && zip -q "../../dist/pqc-litmus_${os}_${arch}.zip" "$name")
+              (cd "build/$os-$arch" && zip -q "../../dist/pqc-litmus_${os}_${arch}.zip" "$name" pqc-litmus-licenses.txt)
             else
-              tar -czf "dist/pqc-litmus_${os}_${arch}.tar.gz" -C "build/$os-$arch" "$name"
+              tar -czf "dist/pqc-litmus_${os}_${arch}.tar.gz" -C "build/$os-$arch" "$name" pqc-litmus-licenses.txt
             fi
           done
           (cd dist && sha256sum * > SHA256SUMS)
@@ -62,6 +65,8 @@ jobs:
         run: gh release create "$TAG" dist/* --title "$TAG" --notes "$NOTES" --generate-notes
 
   # Fetches each published file the way the README says to, and runs it.
+  # It also looks for the license texts in the archive. Releases before v0.2.1
+  # do not have them, so checking one of those again fails at that line.
   try:
     needs: release
     if: ${{ !cancelled() && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
@@ -88,6 +93,7 @@ jobs:
           shown=$(./pqc-litmus --version)
           echo "$shown"
           case "$shown" in "pqc-litmus $TAG"*) ;; *) echo "not the version that was released"; exit 1 ;; esac
+          grep -q 'github.com/quic-go/quic-go' pqc-litmus-licenses.txt
           ./pqc-litmus example.com
       - name: Fetch and run (Windows PowerShell)
         if: runner.os == 'Windows'
@@ -97,5 +103,6 @@ jobs:
           tar -xf ${{ matrix.file }}
           $shown = .\pqc-litmus.exe --version
           if ($shown -notlike "pqc-litmus $env:TAG*") { Write-Output "not the version that was released: $shown"; exit 1 }
+          if (-not (Select-String -Quiet -SimpleMatch "github.com/quic-go/quic-go" pqc-litmus-licenses.txt)) { Write-Output "the license texts are not in the archive"; exit 1 }
           .\pqc-litmus.exe example.com
           exit $LASTEXITCODE

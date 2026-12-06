@@ -57,6 +57,8 @@ If neither the command nor Go is available, do not install anything on your own.
 
 A site whose `error` contains text is a site that could not be reached. Do not count it as a site that is not affected.
 
+The command connects straight to port 443 and does not use the proxy in `HTTPS_PROXY`. When every site, including one that is certainly up, fails with "could not connect" or "no reply in time", the machine may reach the outside only through a proxy. Say so in the report instead of calling the sites unreachable, and point to the check page (<https://o6lvl4.github.io/pqc-litmus/>) or to running the command on a machine that connects directly.
+
 ### 3. Check the other routes (row 5)
 
 When the request covers not only the web certificate but also mail, SSH, DNS and so on, or when you are asked for a cryptographic inventory, run the same command with more options. None of these routes has a deadline with a set date.
@@ -80,7 +82,7 @@ pqc-litmus --ct --names-only example.co.jp
 Follow these rules.
 
 - `--dns` and `--mail` send the names being checked to a DNS over HTTPS server (Cloudflare by default. `--doh` changes it). `--ct` sends them to crt.sh. For a name that should not be sent outside, ask first whether these options may be used.
-- Use `--ssh` and `--mail` only on the organization's own servers or on servers you have been told you may check.
+- Use `--ssh`, `--mail` and `--starttls` only on the organization's own servers or on servers you have been told you may check. They connect to ports other than 443.
 - Before checking a name found with `--ct`, ask whether it may be checked, and only then add it to the targets.
 - `status` in `http3` is one of `pq` (the key exchange settled on X25519MLKEM768), `classical` (it settled on a classical one), `none` (no reply over HTTP/3) and `failed` (could not connect).
 - When the result for a mail server says that port 25 is sometimes blocked, that is a restriction on the side of the network connection. Do not write it up as a problem with the server.
@@ -122,7 +124,7 @@ When the reader is a non-engineer, explain each term where it first appears. Des
 - For HTTP/3, the command offers the same key exchange as when it checks the web certificate, and judges by the one that is settled on.
 - The `--ct` result is a record of issuance. It is not necessarily the certificate that is on the server now. The CA's key is inferred from the signature on the certificate. A CA for which crt.sh returned no certificate is shown as one that could not be looked up.
 - CAs that use RSA keys are not covered by Chrome's announcement. What Chrome regards as preferable is a CA that uses a P-384 key or an RSA key of 3072 bits or more.
-- What the command sees is the certificate presented when connecting from the place where the command was run. A CDN may present a different certificate depending on who connects and from where.
+- What the command sees is the certificate presented when connecting from the place where the command was run. A CDN may present a different certificate depending on who connects and from where. A server can also hold more than one certificate and choose by what the connecting side says it accepts: on December 7, 2026, www.google.com presented one issued by WE2 (a P-256 key) to the command, and one issued by WR2 (an RSA key) to a client that said it accepts only RSA signatures. The command says it accepts both kinds, as browsers do.
 - When the server did not send the CA's certificate, the CA's key is inferred from the signature algorithm (`issuer.inferred` in the JSON is `true`). State in the report that it is inferred.
 
 ## Inquiry text for the provider
