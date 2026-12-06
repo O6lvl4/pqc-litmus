@@ -188,9 +188,12 @@
 .form input:hover {
   border-color: var(--accent);
 }
+/* 入力欄のフォーカスは、ほかの部品より淡くする。枠の色と、薄い輪で示す。 */
 .form input:focus-visible {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--strong));
+  outline: 3px solid color-mix(in srgb, var(--focus) 22%, transparent);
+  outline-offset: 0;
+  box-shadow: none;
 }
 .form button {
   display: inline-flex;

@@ -56,30 +56,38 @@ effect fn read_reply(stream: net.TcpStream, want: List[Int], budget_ms: Int) -> 
   reply
 }
 
-effect fn exchange(address: String, hello: Bytes, want: List[Int], budget_ms: Int) -> Exchange = match net.tcp_connect(address, PORT) {
-  ok(stream) => {
-    let reply = match io.write(stream, hello) {
-      ok(_) => read_reply(stream, want, budget_ms)!,
-      err(_) => tls.empty_reply(),
-    }
-    let _ = io.close(stream)
-    Exchange { connected: true, reply: reply }
-  },
-  err(_) => Exchange { connected: false, reply: tls.empty_reply() },
+// Connects, sends `hello`, and reads the reply up to a message in `want`.
+effect fn exchange(address: String, hello: Bytes, want: List[Int], budget_ms: Int) -> Exchange = {
+  match net.tcp_connect(address, PORT) {
+    ok(stream) => {
+      let reply = match io.write(stream, hello) {
+        ok(_) => read_reply(stream, want, budget_ms)!,
+        err(_) => tls.empty_reply(),
+      }
+      let _ = io.close(stream)
+      Exchange { connected: true, reply: reply }
+    },
+    err(_) => Exchange { connected: false, reply: tls.empty_reply() },
+  }
 }
 
 // The certificate chain, asked for with a TLS 1.2 hello.
-effect fn ask_chain(address: String, host: String, budget_ms: Int) -> Exchange =
-  exchange(address, tls.client_hello(host, false, tls.CLASSICAL_GROUPS, random.bytes(32)!, bytes.new()), [tls.CERTIFICATE], budget_ms)!
+effect fn ask_chain(address: String, host: String, budget_ms: Int) -> Exchange = {
+  let hello = tls.client_hello(host, false, tls.CLASSICAL_GROUPS, random.bytes(32)!, bytes.new())
+  exchange(address, hello, [tls.CERTIFICATE], budget_ms)!
+}
 
 // Which of `groups` the server accepts, asked with a TLS 1.3 hello that
 // sends no key. With no time left, or no connection, it is not asked.
-effect fn ask_group(address: String, host: String, groups: List[Int], budget_ms: Int) -> tls.GroupAnswer =
-  if budget_ms <= 0 then tls.Unasked
-  else {
-    let asked = exchange(address, tls.client_hello(host, true, groups, random.bytes(32)!, random.bytes(32)!), [tls.SERVER_HELLO], budget_ms)!
-    if asked.connected then tls.group_answer(asked.reply) else tls.Unasked
-  }
+effect fn ask_group(address: String, host: String, groups: List[Int], budget_ms: Int) -> tls.GroupAnswer = {
+  guard budget_ms > 0 else ok(tls.Unasked)
+  let hello = tls.client_hello(host, true, groups, random.bytes(32)!, random.bytes(32)!)
+  let asked = exchange(address, hello, [tls.SERVER_HELLO], budget_ms)!
+  if asked.connected then tls.group_answer(asked.reply) else tls.Unasked
+}
+
+// What is left of the time for one exchange when the check must end at `deadline`.
+effect fn budget(deadline: Int) -> Int = int.min(EXCHANGE_MS, deadline - datetime.now_ms()!)
 
 // Whether a reply holds anything a TLS server would say.
 fn spoke_tls(reply: tls.Reply) -> Bool = not list.is_empty(reply.messages) or option.is_some(reply.alert)
@@ -101,11 +109,13 @@ fn problem_of(first: tls.Reply, mlkem: tls.GroupAnswer, classical: tls.GroupAnsw
 effect fn check(address: String, host: String) -> judge.Findings = {
   let deadline = datetime.now_ms()! + CHECK_MS
   let first = ask_chain(address, host, EXCHANGE_MS)!
-  if not first.connected then judge.Findings { ders: [], problem: judge.NOT_REACHED, kex: none }
-  else {
-    let mlkem = ask_group(address, host, [tls.X25519MLKEM768], int.min(EXCHANGE_MS, deadline - datetime.now_ms()!))!
-    let settled = mlkem == tls.Retry(tls.X25519MLKEM768) or mlkem == tls.Unasked
-    let classical = if settled then tls.Unasked else ask_group(address, host, tls.CLASSICAL_GROUPS, int.min(EXCHANGE_MS, deadline - datetime.now_ms()!))!
-    judge.Findings { ders: tls.chain_of(first.reply), problem: problem_of(first.reply, mlkem, classical), kex: judge.kex_of(mlkem, classical) }
+  guard first.connected else ok(judge.unreached())
+  let mlkem = ask_group(address, host, [tls.X25519MLKEM768], budget(deadline)!)!
+  let settled = mlkem == tls.Retry(tls.X25519MLKEM768) or mlkem == tls.Unasked
+  let classical = if settled then tls.Unasked else ask_group(address, host, tls.CLASSICAL_GROUPS, budget(deadline)!)!
+  judge.Findings {
+    ders: tls.chain_of(first.reply),
+    problem: problem_of(first.reply, mlkem, classical),
+    kex: judge.kex_of(mlkem, classical),
   }
 }

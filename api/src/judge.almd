@@ -66,19 +66,29 @@ fn is_known(key: x509.Key) -> Bool = key.kind != "EC" or key.curve != ""
 // nothing about the key.
 fn issuer_key(cert: x509.Certificate) -> x509.Key? = {
   let algorithm = cert.signature_algorithm
+  let names_its_key = string.starts_with(algorithm, "Ed25519") or string.starts_with(algorithm, "ML-DSA")
   if string.starts_with(algorithm, "ecdsa") then {
-    let size = cert.signature_size
-    let curve = if size > 0 then (if size <= 32 then "P-256" else if size <= 48 then "P-384" else "P-521") else match algorithm {
-      "ecdsa-with-SHA256" => "P-256",
-      "ecdsa-with-SHA384" => "P-384",
-      "ecdsa-with-SHA512" => "P-521",
-      _ => "",
-    }
+    let curve = if cert.signature_size > 0 then curve_of_size(cert.signature_size) else curve_of_hash(algorithm)
     some(x509.Key { kind: "EC", curve: curve, bits: x509.curve_bits(curve) })
-  } else if string.contains(string.to_upper(algorithm), "RSA") then some(x509.Key { kind: "RSA", curve: "", bits: 0 })
-  else if string.starts_with(algorithm, "Ed25519") or string.starts_with(algorithm, "ML-DSA") then some(x509.Key { kind: algorithm, curve: "", bits: 0 })
+  } else if string.contains(string.to_upper(algorithm), "RSA") then some(sized_elsewhere("RSA"))
+  else if names_its_key then some(sized_elsewhere(algorithm))
   else none
 }
+
+// The curve whose ECDSA signatures have numbers of up to `size` bytes.
+fn curve_of_size(size: Int) -> String = if size <= 32 then "P-256" else if size <= 48 then "P-384" else "P-521"
+
+// The curve a public authority pairs with each hash (CA/Browser Forum
+// Baseline Requirements 7.1.3.2), "" for a hash with no such pairing.
+fn curve_of_hash(algorithm: String) -> String = match algorithm {
+  "ecdsa-with-SHA256" => "P-256",
+  "ecdsa-with-SHA384" => "P-384",
+  "ecdsa-with-SHA512" => "P-521",
+  _ => "",
+}
+
+// A key of which only the kind is known.
+fn sized_elsewhere(kind: String) -> x509.Key = x509.Key { kind: kind, curve: "", bits: 0 }
 
 // ---- the chain ----
 
@@ -91,13 +101,17 @@ type Authority = { name: String, key: x509.Key, inferred: Bool }
 // the last one unless that one signed itself; its key is inferred from the
 // signature it left.
 fn authorities(certs: List[x509.Certificate]) -> List[Authority] = {
-  let sent = list.drop(certs, 1) |> list.map((c) => Authority { name: display_name(c.subject), key: c.key, inferred: false })
-  let above = match list.last(certs) {
-    some(top) if not top.self_signed => issuer_key(top) |> option.map((key) => Authority { name: display_name(top.issuer), key: key, inferred: true }) |> option.to_list,
-    _ => [],
-  }
-  sent + above
+  let sent = list.drop(certs, 1) |> list.map((c) => sent_authority(c))
+  let above = list.last(certs) |> option.flat_map((top) => inferred_authority(top))
+  sent + option.to_list(above)
 }
+
+fn sent_authority(cert: x509.Certificate) -> Authority =
+  Authority { name: display_name(cert.subject), key: cert.key, inferred: false }
+
+fn inferred_authority(top: x509.Certificate) -> Authority? =
+  if top.self_signed then none
+  else issuer_key(top) |> option.map((key) => Authority { name: display_name(top.issuer), key: key, inferred: true })
 
 fn ca_verdict(cas: List[Authority]) -> String =
   if list.any(cas, (ca) => is_p256(ca.key)) then "hit"
@@ -120,8 +134,11 @@ fn kex_value(kex: Kex?) -> Value = match kex {
   none => value.null(),
 }
 
-fn verdict_value(ca: String, leaf: String, kex: Kex?) -> Value =
-  value.object([("ca", value.string(ca)), ("leaf", value.string(leaf)), ("kex", value.string(kex_verdict(kex)))])
+fn verdict_value(ca: String, leaf: String, kex: Kex?) -> Value = value.object([
+  ("ca", value.string(ca)),
+  ("leaf", value.string(leaf)),
+  ("kex", value.string(kex_verdict(kex))),
+])
 
 fn chain_entry(index: Int, cert: x509.Certificate) -> Value = value.object([
   ("role", value.string(if index == 0 then "leaf" else "ca")),
@@ -145,31 +162,52 @@ fn failed_site(host: String, problem: String, kex: Kex?) -> Value = value.object
   ("verdict", verdict_value("unknown", "unknown", kex)),
 ])
 
+fn issuer_value(ca: Authority) -> Value = value.object([
+  ("name", value.string(ca.name)),
+  ("key", value.string(key_label(ca.key))),
+  ("inferred", value.bool(ca.inferred)),
+])
+
+fn leaf_value(leaf: x509.Certificate) -> Value = value.object([
+  ("name", value.string(display_name(leaf.subject))),
+  ("key", value.string(key_label(leaf.key))),
+  ("not_after", value.string(leaf.not_after)),
+])
+
+// The site when its chain was read. The issuer shown is the first authority:
+// the certificate after the leaf, or the inferred one when the leaf came alone.
 fn judged_site(host: String, leaf: x509.Certificate, certs: List[x509.Certificate], kex: Kex?) -> Value = {
   let cas = authorities(certs)
-  let issuer = match list.first(cas) {
-    some(ca) => value.object([("name", value.string(ca.name)), ("key", value.string(key_label(ca.key))), ("inferred", value.bool(ca.inferred))]),
-    none => value.null(),
-  }
+  let p256 = cas |> list.filter((ca) => is_p256(ca.key)) |> list.map((ca) => value.string(ca.name))
+  let chain = certs |> list.enumerate |> list.map(((index, cert)) => chain_entry(index, cert))
   value.object([
     ("host", value.string(host)),
     ("port", value.int(443)),
     ("error", value.string("")),
-    ("issuer", issuer),
-    ("leaf", value.object([("name", value.string(display_name(leaf.subject))), ("key", value.string(key_label(leaf.key))), ("not_after", value.string(leaf.not_after))])),
+    ("issuer", option.map(list.first(cas), (ca) => issuer_value(ca)) ?? value.null()),
+    ("leaf", leaf_value(leaf)),
     ("kex", kex_value(kex)),
-    ("p256_cas", value.array(cas |> list.filter((ca) => is_p256(ca.key)) |> list.map((ca) => value.string(ca.name)))),
-    ("chain", value.array(certs |> list.enumerate |> list.map(((index, cert)) => chain_entry(index, cert)))),
+    ("p256_cas", value.array(p256)),
+    ("chain", value.array(chain)),
     ("verdict", verdict_value(ca_verdict(cas), leaf_verdict(leaf), kex)),
   ])
 }
 
+// One certificate as a PEM block: its base64 in lines of 64 characters.
+fn pem_block(der: Bytes) -> String = {
+  let lines = string.chunk(base64.encode(der), 64) |> list.join("\n")
+  "-----BEGIN CERTIFICATE-----\n${lines}\n-----END CERTIFICATE-----\n"
+}
+
 // Each certificate as a PEM block, leaf first, as the page reads them.
-fn pem(ders: List[Bytes]) -> String = ders |> list.map((der) => "-----BEGIN CERTIFICATE-----\n${string.chunk(base64.encode(der), 64) |> list.join("\n")}\n-----END CERTIFICATE-----\n") |> list.join("")
+fn pem(ders: List[Bytes]) -> String = ders |> list.map((der) => pem_block(der)) |> list.join("")
 
 // What was learned from one site. `ders` are the certificates it sent, leaf
 // first; when there are none, `problem` says why.
 type Findings = { ders: List[Bytes], problem: String, kex: Kex? }
+
+// The findings for a site that could not be connected to.
+fn unreached() -> Findings = Findings { ders: [], problem: NOT_REACHED, kex: none }
 
 fn answer(status: Int, host: String, checked_at: String, site: Value, pem_text: String) -> Value = value.object([
   ("status", value.int(status)),
@@ -183,11 +221,16 @@ fn answer(status: Int, host: String, checked_at: String, site: Value, pem_text: 
 // The whole answer for a site that was probed: status 200 with the verdicts,
 // or 502 when no chain could be judged.
 fn report(host: String, checked_at: String, found: Findings) -> Value = {
-  let chain = if list.is_empty(found.ders) then err(if found.problem == "" then NOT_REACHED else found.problem) else read_chain(found.ders)
+  let unsent = if found.problem == "" then NOT_REACHED else found.problem
+  let chain = if list.is_empty(found.ders) then err(unsent) else read_chain(found.ders)
+  let failed = (problem: String) => answer(502, host, checked_at, failed_site(host, problem, found.kex), "")
   match chain {
-    ok([leaf, ..rest]) => answer(200, host, checked_at, judged_site(host, leaf, [leaf] + rest, found.kex), pem(found.ders)),
-    ok([]) => answer(502, host, checked_at, failed_site(host, NOT_REACHED, found.kex), ""),
-    err(problem) => answer(502, host, checked_at, failed_site(host, problem, found.kex), ""),
+    ok([leaf, ..rest]) => {
+      let site = judged_site(host, leaf, [leaf] + rest, found.kex)
+      answer(200, host, checked_at, site, pem(found.ders))
+    },
+    ok([]) => failed(NOT_REACHED),
+    err(problem) => failed(problem),
   }
 }
 

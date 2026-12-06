@@ -9,7 +9,7 @@ import { normalizeHost, poolIndex } from "./host.js";
 // コンテナの中で実行するコマンド。最後にサイトの名前を足して使う。
 // 外向きの接続は、Nautra が 443 番ポートだけに絞る。
 const PROBE_COMMAND = ["nautra", "run", "--allow-net", "*:443", "--timeout", "30s", "/app/pqc-litmus-probe.wasm"];
-const PROBE_TIMEOUT_MS = 35000;
+const PROBE_TIMEOUT_MS = 28000;              // これを過ぎたら、確認のプロセスを止める
 const MAX_PARALLEL = 6;                      // コンテナ 1 つで同時に動かす確認の数
 const INACTIVITY_TIMEOUT_MS = 2 * 60 * 1000; // 使われなくなって 2 分でコンテナを止める
 const POOL_SIZE = 2;                         // 同時に動かすコンテナの上限
@@ -115,30 +115,44 @@ export class Checker extends DurableObject {
       return json({ error: "混み合っています。少し待ってから、もう一度試してください" }, 503);
     }
     this.running++;
-    let output;
+    let text = "";
     try {
       // サイトの名前は Worker の側で形を確かめてある。シェルを通さず、引数 1 つとして渡す。
+      // 確認のプログラムは、接続の待ち時間を自分では切れない。返事をしないサイトに当たったときは、
+      // ここの制限時間でプロセスごと止める。止めたときは、何も出力されていない。
       const process = await container.exec([...PROBE_COMMAND, host], {
         stderr: "ignore",
         env: { HOME: "/home/nautra" },
         signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
       });
-      output = await process.output();
+      const output = await process.output();
+      text = new TextDecoder().decode(output.stdout).trim();
+    } catch {
+      text = "";
     } finally {
       this.running--;
     }
 
-    let data;
-    try {
-      data = JSON.parse(new TextDecoder().decode(output.stdout));
-    } catch {
-      return json({ error: "調べる処理が結果を返しませんでした。少し待ってから、もう一度試してください" }, 502);
+    let status;
+    let body;
+    if (!text) {
+      status = 504;
+      body = JSON.stringify({
+        error: "時間内に調べ終わりませんでした。サイトから返事がないか、外からはつなげないサイトです",
+      });
+    } else {
+      let data;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        return json({ error: "調べる処理が結果を返しませんでした。少し待ってから、もう一度試してください" }, 502);
+      }
+      status = Number.isInteger(data.status) ? data.status : 502;
+      delete data.status;
+      body = JSON.stringify(data);
     }
-    const status = Number.isInteger(data.status) ? data.status : 502;
-    delete data.status;
-    const body = JSON.stringify(data);
-    // つながらなかった結果（502）も、同じサイトへの連打を避けるために覚えておく。
-    if (status === 200 || status === 502) {
+    // つながらなかった結果（502、504）も、同じサイトへの連打を避けるために覚えておく。
+    if (status === 200 || status === 502 || status === 504) {
       if (this.cache.size >= CACHE_MAX) this.cache.delete(this.cache.keys().next().value);
       this.cache.set(host, { at: Date.now(), status, body });
     }

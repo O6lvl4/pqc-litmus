@@ -59,12 +59,24 @@ fn u16_list(xs: List[Int]) -> Bytes = bytes.from_list(xs |> list.flat_map((x) =>
 // Without tls13 it is a TLS 1.2 hello, which the server answers with its
 // Certificate message in the clear.
 fn client_hello(host: String, tls13: Bool, groups: List[Int], random: Bytes, session_id: Bytes) -> Bytes = {
-  let name = bytes.from_string(host)
-  let common = ext(0, vec(2, bytes.from_list([0]) + vec(2, name))) + ext(10, vec(2, u16_list(groups))) + ext(13, vec(2, u16_list(SIGALGS)))
-  let extensions = if tls13 then common + ext(43, vec(1, u16(0x0304))) + ext(EXT_KEY_SHARE, vec(2, bytes.new()))
-    else common + ext(11, vec(1, bytes.from_list([0]))) + ext(23, bytes.new()) + ext(0xFF01, bytes.from_list([0]))
-  let suites = if tls13 then TLS13_SUITES else TLS12_SUITES
-  let body = bytes.from_list([3, 3]) + random + vec(1, session_id) + vec(2, u16_list(suites)) + vec(1, bytes.from_list([0])) + vec(2, extensions)
+  // in every hello: the host name, the groups, the signature algorithms
+  let server_name = ext(0, vec(2, bytes.from_list([0]) + vec(2, bytes.from_string(host))))
+  let supported_groups = ext(10, vec(2, u16_list(groups)))
+  let signature_algorithms = ext(13, vec(2, u16_list(SIGALGS)))
+  let common = server_name + supported_groups + signature_algorithms
+  // TLS 1.3 only: version 1.3 alone, and a key share list with nothing in it
+  let supported_versions = ext(43, vec(1, u16(0x0304)))
+  let key_share = ext(EXT_KEY_SHARE, vec(2, bytes.new()))
+  // TLS 1.2 only: uncompressed points, extended master secret, no renegotiation
+  let ec_point_formats = ext(11, vec(1, bytes.from_list([0])))
+  let extended_master_secret = ext(23, bytes.new())
+  let renegotiation_info = ext(0xFF01, bytes.from_list([0]))
+  let legacy = ec_point_formats + extended_master_secret + renegotiation_info
+  let extensions = common + (if tls13 then supported_versions + key_share else legacy)
+  let suites = vec(2, u16_list(if tls13 then TLS13_SUITES else TLS12_SUITES))
+  let no_compression = vec(1, bytes.from_list([0]))
+  let version = bytes.from_list([3, 3])
+  let body = version + random + vec(1, session_id) + suites + no_compression + vec(2, extensions)
   let handshake = bytes.from_list([1]) + vec(3, body)
   bytes.from_list([RECORD_HANDSHAKE, 3, 1]) + vec(2, handshake)
 }

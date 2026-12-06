@@ -204,31 +204,9 @@ function CertFact({ label, value }: { label: string; value: string }) {
 }
 
 function ResultView({ result }: { result: Result }) {
-  const verdict = result.verdict.certificate;
-  const questions =
-    "P-256 でない認証局の証明書に、いつ切り替わるか\n切り替えのときに、こちらの作業は要るか\n認証局を自分で選ぶ設定はあるか";
   return (
     <div className="results">
       <Facts result={result} />
-      {verdict === "affected" && (
-        <section className="card next" aria-labelledby="next-title">
-          <h2 id="next-title">次に確かめること</h2>
-          <p>
-            この証明書をだれが取っているかを確かめます。自分で取っているなら、発行先の認証局を自分で選べます。ホスティングや
-            CDN が出しているなら、提供元に次の3つを聞きます。
-          </p>
-          <div className="questions">
-            <ul>
-              <li>P-256 でない認証局の証明書に、いつ切り替わるか</li>
-              <li>切り替えのときに、こちらの作業は要るか</li>
-              <li>認証局を自分で選ぶ設定はあるか</li>
-            </ul>
-            <button type="button" onClick={() => navigator.clipboard.writeText(questions)}>
-              コピー
-            </button>
-          </div>
-        </section>
-      )}
       <Chain result={result} />
       <footer className="notes">
         <p>

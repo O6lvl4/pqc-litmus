@@ -38,8 +38,8 @@ fn without_scheme(text: String) -> String = match string.split_once(text, "://")
 fn split_port(text: String) -> (String, Int) = {
   let parts = string.split(text, ":")
   let last = list.last(parts) ?? ""
-  if list.len(parts) >= 2 and all_digits(last) and string.len(last) <= 5 then (list.join(list.drop_end(parts, 1), ":"), int.parse(last) ?? 0)
-  else (text, 443)
+  let has_port = list.len(parts) >= 2 and all_digits(last) and string.len(last) <= 5
+  if has_port then (list.join(list.drop_end(parts, 1), ":"), int.parse(last) ?? 0) else (text, 443)
 }
 
 // One label of a host name: letters, digits and hyphens, not starting or
@@ -47,13 +47,15 @@ fn split_port(text: String) -> (String, Int) = {
 fn is_label(label: String) -> Bool = {
   let raw = bytes.from_string(label)
   let size = bytes.len(raw)
-  size >= 1 and size <= 63 and bytes.all(raw, (b) => is_alnum(b) or b == 45) and is_alnum(bytes.get_u8(raw, 0) ?? 0) and is_alnum(bytes.get_u8(raw, size - 1) ?? 0)
+  let ends_well = is_alnum(bytes.get_u8(raw, 0) ?? 0) and is_alnum(bytes.get_u8(raw, size - 1) ?? 0)
+  size >= 1 and size <= 63 and ends_well and bytes.all(raw, (b) => is_alnum(b) or b == 45)
 }
 
 // A host name is two or more labels joined by dots, at most 253 long.
 fn is_hostname(name: String) -> Bool = {
   let labels = string.split(name, ".")
-  bytes.len(bytes.from_string(name)) <= 253 and list.len(labels) >= 2 and list.all(labels, (label) => is_label(label))
+  let short_enough = bytes.len(bytes.from_string(name)) <= 253
+  short_enough and list.len(labels) >= 2 and list.all(labels, (label) => is_label(label))
 }
 
 // The host name in what was typed: `NAME`, `NAME:443` or a URL of either.
@@ -61,7 +63,8 @@ fn is_hostname(name: String) -> Bool = {
 // 443 is accepted, and an IP address is not a name.
 fn parse_host(input: String) -> String! = {
   let text = without_scheme(string.to_lower(string.trim(input)))
-  let authority = list.first(string.split(list.first(string.split(text, "/")) ?? "", "?")) ?? ""
+  let before_path = list.first(string.split(text, "/")) ?? ""
+  let authority = list.first(string.split(before_path, "?")) ?? ""
   let (name, port) = split_port(authority)
   guard is_hostname(name) and port == 443 else err(UNREADABLE)
   guard not all_digits(string.replace(name, ".", "")) else err(IP_LITERAL)
@@ -70,12 +73,22 @@ fn parse_host(input: String) -> String! = {
 
 // ---- the address ----
 
-// False for: this network (0/8), private (10/8, 172.16/12, 192.168/16),
-// carrier-grade NAT (100.64/10), loopback (127/8), link-local (169.254/16),
-// protocol assignments (192.0.0/24), documentation (192.0.2/24,
-// 198.51.100/24, 203.0.113/24), benchmarking (198.18/15), and multicast and
-// reserved (224/3).
-fn public_v4(a: Int, b: Int, c: Int) -> Bool = not (a == 0 or a == 10 or a == 127 or a >= 224 or (a == 100 and b >= 64 and b <= 127) or (a == 169 and b == 254) or (a == 172 and b >= 16 and b <= 31) or (a == 192 and b == 168) or (a == 192 and b == 0 and (c == 0 or c == 2)) or (a == 198 and (b == 18 or b == 19)) or (a == 198 and b == 51 and c == 100) or (a == 203 and b == 0 and c == 113))
+// Whether a.b.c.x is an address on the public internet.
+fn public_v4(a: Int, b: Int, c: Int) -> Bool = {
+  // 0/8 this network, 127/8 loopback, 169.254/16 link-local
+  let on_host = a == 0 or a == 127 or (a == 169 and b == 254)
+  // 10/8, 172.16/12, 192.168/16 private; 100.64/10 carrier-grade NAT
+  let inside = a == 10 or (a == 172 and b >= 16 and b <= 31) or (a == 192 and b == 168)
+  let shared = a == 100 and b >= 64 and b <= 127
+  // 192.0.0/24 protocol assignments, 198.18/15 benchmarking
+  let special = (a == 192 and b == 0 and c == 0) or (a == 198 and (b == 18 or b == 19))
+  // 192.0.2/24, 198.51.100/24, 203.0.113/24 documentation
+  let example = (a == 192 and b == 0 and c == 2) or (a == 198 and b == 51 and c == 100)
+  let example3 = a == 203 and b == 0 and c == 113
+  // 224/3 multicast and reserved
+  let reserved = a >= 224
+  not (on_host or inside or shared or special or example or example3 or reserved)
+}
 
 // The IPv4 address in the last two groups of an IPv6 address.
 fn embedded_v4_public(groups: List[Int]) -> Bool = {
@@ -92,11 +105,12 @@ fn embedded_v4_public(groups: List[Int]) -> Bool = {
 // address.
 fn public_v6(groups: List[Int]) -> Bool = {
   let g = (index: Int) => list.get(groups, index) ?? 0
-  let zero_until = (count: Int, from: Int) => list.all(list.range(from, count), (index) => g(index) == 0)
+  let zeros = (from: Int, to: Int) => list.all(list.slice(groups, from, to), (x) => x == 0)
+  let set_aside = g(0) == 0x2002 or (g(0) == 0x2001 and (g(1) < 0x200 or g(1) == 0xdb8))
   if list.len(groups) != 8 then false
-  else if zero_until(5, 0) and g(5) == 0xffff then embedded_v4_public(groups)
-  else if g(0) == 0x64 and g(1) == 0xff9b and zero_until(6, 2) then embedded_v4_public(groups)
-  else g(0) >= 0x2000 and g(0) <= 0x3fff and g(0) != 0x2002 and not (g(0) == 0x2001 and (g(1) < 0x200 or g(1) == 0xdb8))
+  else if zeros(0, 5) and g(5) == 0xffff then embedded_v4_public(groups)
+  else if g(0) == 0x64 and g(1) == 0xff9b and zeros(2, 6) then embedded_v4_public(groups)
+  else g(0) >= 0x2000 and g(0) <= 0x3fff and not set_aside
 }
 
 fn is_public(ip: net.IpAddr) -> Bool = match ip {
@@ -114,9 +128,10 @@ fn is_v4(ip: net.IpAddr) -> Bool = match ip {
 // refused, so that a name cannot pass by mixing a public address with one
 // inside.
 fn choose(addresses: List[net.IpAddr]) -> String! = {
-  guard not list.is_empty(addresses) and list.all(addresses, (ip) => is_public(ip)) else err(NOT_PUBLIC)
-  let chosen = list.find(addresses, (ip) => is_v4(ip)) |> option.or_else(() => list.first(addresses)) |> option.to_result(NOT_PUBLIC)!
-  net.ip_to_string(chosen)
+  guard list.all(addresses, (ip) => is_public(ip)) else err(NOT_PUBLIC)
+  let preferred = list.find(addresses, (ip) => is_v4(ip)) |> option.or_else(() => list.first(addresses))
+  // no address at all is refused the same way
+  net.ip_to_string(preferred |> option.to_result(NOT_PUBLIC)!)
 }
 
 // Resolves name and picks the address to connect to. A name that does not

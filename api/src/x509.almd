@@ -27,9 +27,10 @@ fn tlv(buf: Bytes, pos: Int) -> Node! = {
   // many bytes spell it
   let width = if first < 128 then 0 else first - 128
   guard first < 128 or (width >= 1 and width <= 4) else err(UNREADABLE)
-  guard pos + 2 + width <= total else err(CUT_SHORT)
-  let size = if first < 128 then first else bytes.fold(bytes.slice(buf, pos + 2, pos + 2 + width), 0, (acc, b) => acc * 256 + b)
   let start = pos + 2 + width
+  guard start <= total else err(CUT_SHORT)
+  let spelled = bytes.fold(bytes.slice(buf, pos + 2, start), 0, (acc, b) => acc * 256 + b)
+  let size = if first < 128 then first else spelled
   guard start + size <= total else err(CUT_SHORT)
   Node { tag: tag, pos: pos, start: start, stop: start + size }
 }
@@ -76,49 +77,57 @@ fn latin1(raw: Bytes) -> String = bytes.to_list(raw) |> list.filter_map((b) => s
 // UTF-8, and as Latin-1 when they are not valid UTF-8.
 fn read_string(buf: Bytes, node: Node) -> String = {
   let raw = bytes.slice(buf, node.start, node.stop)
-  if node.tag == 0x1e then (string.from_utf16(bytes.get_u16_be_array(raw, 0, bytes.len(raw) / 2) ?? []) ?? latin1(raw))
-  else (bytes.to_string(raw) ?? latin1(raw))
+  let utf16 = bytes.get_u16_be_array(raw, 0, bytes.len(raw) / 2) ?? []
+  let text = if node.tag == 0x1e then string.from_utf16(utf16) else bytes.to_string(raw)
+  text ?? latin1(raw)
 }
 
 // `count` ASCII digits starting at `from`, as a number.
 fn digits(raw: Bytes, from: Int, count: Int) -> Int? = {
   let part = bytes.slice(raw, from, from + count)
-  if bytes.len(part) == count and bytes.all(part, (b) => b >= 48 and b <= 57) then some(bytes.fold(part, 0, (acc, b) => acc * 10 + b - 48))
-  else none
+  let all_digits = bytes.len(part) == count and bytes.all(part, (b) => b >= 48 and b <= 57)
+  if all_digits then some(bytes.fold(part, 0, (acc, b) => acc * 10 + b - 48)) else none
 }
 
-// Seconds are optional in both time forms: two more digits, or none.
-fn seconds_at(raw: Bytes, from: Int) -> Int = digits(raw, from, 2) ?? 0
-
+// The month, day, hour, minute and optional second written from `from` on,
+// with `year`, as YYYY-MM-DDTHH:MM:SSZ; "" when they are not a real time.
 fn iso(year: Int, raw: Bytes, from: Int) -> String = {
-  let fields = [digits(raw, from, 2), digits(raw, from + 2, 2), digits(raw, from + 4, 2), digits(raw, from + 6, 2)]
-  match option.collect(fields) {
-    some([month, day, hour, minute]) => match datetime.from_parts(year, month, day, hour, minute, seconds_at(raw, from + 8)) {
-      ok(ts) => datetime.to_iso(ts),
-      err(_) => "",
+  let pair = (index: Int) => digits(raw, from + index * 2, 2)
+  let second = pair(4) ?? 0
+  match option.collect([pair(0), pair(1), pair(2), pair(3)]) {
+    some([month, day, hour, minute]) => {
+      let ts = datetime.from_parts(year, month, day, hour, minute, second)
+      result.map(ts, (t) => datetime.to_iso(t)) ?? ""
     },
     _ => "",
   }
 }
 
+// UTCTime is YYMMDDHHMM[SS]Z, with years 50 to 99 in the 1900s.
+fn utc_time(raw: Bytes) -> String = {
+  let size = bytes.len(raw)
+  let ends_in_z = bytes.get_u8(raw, size - 1) == some(90)
+  let seconds_ok = size == 11 or (size == 13 and option.is_some(digits(raw, 10, 2)))
+  match digits(raw, 0, 2) {
+    some(yy) if ends_in_z and seconds_ok => iso(if yy < 50 then 2000 + yy else 1900 + yy, raw, 2),
+    _ => "",
+  }
+}
+
+// GeneralizedTime is YYYYMMDDHHMM[SS] and whatever follows.
+fn generalized_time(raw: Bytes) -> String = match digits(raw, 0, 4) {
+  some(year) => iso(year, raw, 4),
+  none => "",
+}
+
 // A time as YYYY-MM-DDTHH:MM:SSZ, "" when it cannot be read.
-// UTCTime (tag 0x17) is YYMMDDHHMM[SS]Z with years 50-99 in the 1900s;
-// GeneralizedTime (tag 0x18) is YYYYMMDDHHMM[SS].
 fn read_time(buf: Bytes, node: Node) -> String = {
   let raw = bytes.slice(buf, node.start, node.stop)
-  let size = bytes.len(raw)
-  if node.tag == 0x17 then {
-    let well_formed = (size == 11 or size == 13) and bytes.get_u8(raw, size - 1) == some(90)
-    match digits(raw, 0, 2) {
-      some(yy) if well_formed and (size == 11 or option.is_some(digits(raw, 10, 2))) => iso(if yy < 50 then 2000 + yy else 1900 + yy, raw, 2),
-      _ => "",
-    }
-  } else if node.tag == 0x18 then {
-    match digits(raw, 0, 4) {
-      some(year) => iso(year, raw, 4),
-      none => "",
-    }
-  } else ""
+  match node.tag {
+    0x17 => utc_time(raw),
+    0x18 => generalized_time(raw),
+    _ => "",
+  }
 }
 
 // ---- names ----
@@ -262,12 +271,15 @@ fn read_key(buf: Bytes, spki: Node) -> Key! = {
 // An ECDSA signature is SEQUENCE { r, s }. The longer of the two, in bytes,
 // tells the size of the key that signed: up to 32 for P-256, 48 for P-384.
 // 0 when the signature is not laid out that way.
-fn ecdsa_signature_size(buf: Bytes, signature: Node) -> Int = {
-  let pair = wrapped(buf, signature) |> result.flat_map((inner) => if inner.tag == 0x30 then children(buf, inner) else err(UNREADABLE))
-  match pair {
-    ok([r, s]) => int.max(int_length(buf, r), int_length(buf, s)),
-    _ => 0,
-  }
+fn ecdsa_signature_size(buf: Bytes, signature: Node) -> Int = match signature_numbers(buf, signature) {
+  ok([r, s]) => int.max(int_length(buf, r), int_length(buf, s)),
+  _ => 0,
+}
+
+fn signature_numbers(buf: Bytes, signature: Node) -> List[Node]! = {
+  let inner = wrapped(buf, signature)!
+  guard inner.tag == 0x30 else err(UNREADABLE)
+  children(buf, inner)
 }
 
 // ---- certificates ----
@@ -296,13 +308,15 @@ fn parse(der: Bytes) -> Certificate! = {
   let subject = read_name(der, at(tbs, shift + 4)!)!
   let issuer = read_name(der, at(tbs, shift + 2)!)!
   let signed_with = signature_name(read_oid(der, at(children(der, at(top, 1)!)!, 0)!))
+  let signature = at(top, 2)!
+  let is_ecdsa = string.starts_with(signed_with, "ecdsa")
   Certificate {
     subject: subject,
     issuer: issuer,
     not_after: read_time(der, at(validity, 1)!),
     key: read_key(der, at(tbs, shift + 5)!)!,
     signature_algorithm: signed_with,
-    signature_size: if string.starts_with(signed_with, "ecdsa") then ecdsa_signature_size(der, at(top, 2)!) else 0,
+    signature_size: if is_ecdsa then ecdsa_signature_size(der, signature) else 0,
     self_signed: subject.raw == issuer.raw,
   }
 }

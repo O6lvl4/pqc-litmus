@@ -20,7 +20,7 @@ import self.target
 // Any failure past the address check is the site not being reached: the
 // answer is still a JSON object.
 effect fn probed(host: String, address: String, checked_at: String) -> Value = {
-  let found = probe.check(address, host) ?? judge.Findings { ders: [], problem: judge.NOT_REACHED, kex: none }
+  let found = probe.check(address, host) ?? judge.unreached()
   judge.report(host, checked_at, found)
 }
 
