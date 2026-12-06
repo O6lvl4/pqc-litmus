@@ -147,15 +147,9 @@ export function toResult(host: string, body: ApiBody): Result | Failure {
 }
 
 // The API gives a `code` beside each error, and a sentence. The page never shows
-// the API's sentence: it picks its own, in the visitor's language, from the code.
-// An API deployed before the codes existed sends only a Japanese sentence; those
-// sentences (worker/src/index.js, api/src/judge.almd, api/src/target.almd) are
-// matched by how they begin.
-const SITE_REASONS: [string, SiteReason][] = [
-  ["つながりませんでした", "not_reached"],
-  ["証明書を受け取れませんでした", "no_certificate"],
-  ["証明書を読み取れませんでした", "unreadable_certificate"],
-];
+// the API's sentence: it picks its own, in the visitor's language, from the code
+// (worker/src/index.js, api/src/judge.almd, api/src/target.almd). A reply without
+// a code it knows is told apart by its HTTP status alone.
 const SITE_CODES: SiteReason[] = ["not_reached", "no_certificate", "unreadable_certificate"];
 const API_CODES: ErrorCode[] = [
   "invalid_url",
@@ -169,22 +163,16 @@ const API_CODES: ErrorCode[] = [
 ];
 
 function siteReason(site: NonNullable<ApiBody["site"]>): SiteReason | undefined {
-  const code = SITE_CODES.find((item) => item === site.code);
-  return code || SITE_REASONS.find(([text]) => site.error?.startsWith(text))?.[1];
+  return SITE_CODES.find((item) => item === site.code);
 }
 
 function apiErrorCode(status: number, body: ApiBody): ErrorCode {
   const code = API_CODES.find((item) => item === body.code);
   if (code) return code;
-  const text = body.error || "";
   if (status === 429) return "rate_limited";
   if (status === 504) return "timeout";
-  if (status === 503) return text.startsWith("混み合っています") ? "busy" : "not_ready";
-  if (status === 400) {
-    if (text.startsWith("IP アドレス")) return "ip_address";
-    if (text.startsWith("この名前は")) return "not_public";
-    return "invalid_url";
-  }
+  if (status === 503) return "not_ready";
+  if (status === 400) return "invalid_url";
   return "check_failed";
 }
 
