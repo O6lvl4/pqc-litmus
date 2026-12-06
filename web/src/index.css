@@ -21,6 +21,10 @@
   --gray-bg: #f4f6f8;
   --gray-border: #8d96a6;
   --focus: #2855f6;
+  --button-bg: #ffffff;
+  --button-text: #0b1628;
+  --button-border: #0b1628;
+  --button-hover: #eef1f6;
   --tint: rgba(40, 85, 246, 0.06);
   --shadow: rgba(24, 50, 96, 0.09);
 }
@@ -45,6 +49,10 @@
     --gray-bg: #141f31;
     --gray-border: #63728a;
     --focus: #7ea2ff;
+    --button-bg: #f4f7fb;
+    --button-text: #0b1628;
+    --button-border: #f4f7fb;
+    --button-hover: #d9e1ee;
     --tint: rgba(126, 162, 255, 0.09);
     --shadow: rgba(0, 0, 0, 0.24);
   }
@@ -221,6 +229,7 @@
   outline-offset: 0;
   box-shadow: none;
 }
+/* 「確かめる」のボタンは白を基調にする。明るい画面では白地に濃い字と枠、暗い画面では白地に濃い字。 */
 .form button {
   display: inline-flex;
   min-width: 124px;
@@ -229,16 +238,19 @@
   justify-content: center;
   gap: 9px;
   padding: 0 20px;
-  color: var(--surface);
+  color: var(--button-text);
+  border: 1px solid var(--button-border);
   border-radius: 6px;
-  background: var(--accent);
+  background: var(--button-bg);
   font-weight: 700;
   transition:
     background 150ms ease,
+    border-color 150ms ease,
     transform 150ms ease;
 }
 .form button:hover:not(:disabled) {
-  background: var(--accent-hover);
+  border-color: var(--button-border);
+  background: var(--button-hover);
 }
 .form button:active:not(:disabled) {
   transform: translateY(1px);
