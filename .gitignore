@@ -1,4 +1,4 @@
-# ビルドで作られるもの
+# Made by builds
 api/dist/
 api/target/
 worker/node_modules/
@@ -7,11 +7,11 @@ infra/.terraform/
 *.tfstate
 *.tfstate.*
 
-# 手元だけの設定
+# Settings that stay on one machine
 worker/.dev.vars
 *.tfvars
 
-# go build ./cmd/pqc-litmus で、ここにできる実行ファイル
+# The executable that `go build ./cmd/pqc-litmus` leaves here
 /pqc-litmus
 /pqc-litmus.exe
 

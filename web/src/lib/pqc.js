@@ -1,11 +1,11 @@
 /*
- * pqc-litmus: 証明書（PEM）と、openssl / curl の結果を読んで判定する。
- * ブラウザと Node.js の両方で動く ES モジュール。外へは何も送らない。
+ * pqc-litmus: reads certificates (PEM) and the output of openssl / curl, and judges them.
+ * An ES module that runs in both the browser and Node.js. It sends nothing outside.
  */
 
   var CHROME_DATE = '2027-03-15';
 
-  // ---- 名前の対応 ----
+  // ---- Name mappings ----
 
   var CURVES = {
     '1.2.840.10045.3.1.7': 'P-256',
@@ -42,20 +42,20 @@
     '2.16.840.1.101.3.4.3.19': 'ML-DSA-87'
   };
 
-  // ---- DER（証明書の入れ物の形式）を読む ----
+  // ---- Read DER (the container format of certificates) ----
 
   function tlv(buf, pos) {
-    if (pos + 2 > buf.length) throw new Error('証明書のデータが途中で切れています');
+    if (pos + 2 > buf.length) throw new Error('The certificate data is cut short');
     var tag = buf[pos];
     var len = buf[pos + 1];
     var p = pos + 2;
     if (len & 0x80) {
       var n = len & 0x7f;
-      if (n === 0 || n > 4) throw new Error('証明書のデータの形式が読めません');
+      if (n === 0 || n > 4) throw new Error('The certificate data is in an unreadable format');
       len = 0;
       for (var i = 0; i < n; i++) len = len * 256 + buf[p++];
     }
-    if (p + len > buf.length) throw new Error('証明書のデータが途中で切れています');
+    if (p + len > buf.length) throw new Error('The certificate data is cut short');
     return { tag: tag, pos: pos, start: p, end: p + len };
   }
 
@@ -85,7 +85,7 @@
 
   function readString(buf, node) {
     var bytes = buf.subarray(node.start, node.end);
-    if (node.tag === 0x1e) { // BMPString（UTF-16BE）
+    if (node.tag === 0x1e) { // BMPString (UTF-16BE)
       var s = '';
       for (var i = 0; i + 1 < bytes.length; i += 2) s += String.fromCharCode(bytes[i] * 256 + bytes[i + 1]);
       return s;
@@ -127,7 +127,7 @@
     return s;
   }
 
-  // 整数の長さ（先頭の 0 を除いたバイト数）
+  // Length of an integer (number of bytes, not counting leading zeros)
   function intLength(buf, node) {
     var p = node.start;
     while (p < node.end - 1 && buf[p] === 0) p++;
@@ -155,14 +155,14 @@
     }
     if (key.type === 'RSA' && parts[1]) {
       try {
-        var inner = tlv(buf, parts[1].start + 1); // BIT STRING の先頭 1 バイトを飛ばす
+        var inner = tlv(buf, parts[1].start + 1); // skip the first byte of the BIT STRING
         key.bits = intBits(buf, children(buf, inner)[0]);
-      } catch (e) { /* 長さが読めなくても種類はわかる */ }
+      } catch (e) { /* the type is known even if the length cannot be read */ }
     }
     return key;
   }
 
-  // ECDSA の署名は 2 つの整数。長さから、署名した鍵の大きさがわかる。
+  // An ECDSA signature is two integers. Their length shows the size of the key that signed.
   function ecdsaSigSize(buf, sigNode) {
     try {
       var seq = tlv(buf, sigNode.start + 1);
@@ -174,9 +174,9 @@
 
   function parseCert(der) {
     var cert = tlv(der, 0);
-    if (cert.tag !== 0x30) throw new Error('証明書ではないデータです');
+    if (cert.tag !== 0x30) throw new Error('This data is not a certificate');
     var top = children(der, cert);
-    if (top.length < 3) throw new Error('証明書ではないデータです');
+    if (top.length < 3) throw new Error('This data is not a certificate');
     var tbs = children(der, top[0]);
     var i = tbs[0].tag === 0xa0 ? 1 : 0;
     var validity = children(der, tbs[i + 3]);
@@ -216,7 +216,7 @@
     return info;
   }
 
-  // ---- 文字の中から証明書を取り出す ----
+  // ---- Pull certificates out of text ----
 
   function base64ToBytes(b64) {
     var clean = b64.replace(/[^A-Za-z0-9+/=]/g, '');
@@ -260,7 +260,7 @@
     return m ? m[1].trim() : (dn || '').trim();
   }
 
-  // openssl s_client の「Certificate chain」の欄（証明書の本体がないとき用）
+  // The "Certificate chain" section of openssl s_client (for when the certificates themselves are missing)
   function chainFromOpensslLines(text) {
     var out = [];
     var re = /^\s*(\d+) s:(.*)\n\s+i:(.*)\n\s+a:PKEY:\s*([^,;\n]+),\s*([^;\n]+);\s*sigalg:\s*(\S+)/gm;
@@ -279,7 +279,7 @@
     return out;
   }
 
-  // curl -sv の「Certificate level」の行
+  // The "Certificate level" lines of curl -sv
   function chainFromCurlLines(text) {
     var out = [];
     var issuer = (/^\*?\s*issuer:\s*(.+)$/m.exec(text) || [])[1] || '';
@@ -301,7 +301,7 @@
     return out;
   }
 
-  // ---- 鍵交換 ----
+  // ---- Key exchange ----
 
   function describeKex(name) {
     if (!name) return null;
@@ -313,7 +313,7 @@
     var m = /^(OpenSSL|LibreSSL)\s+(\d+)\.(\d+)\.(\d+)/m.exec(text);
     if (!m) return null;
     var tool = { name: m[1], version: m[2] + '.' + m[3] + '.' + m[4] };
-    // X25519MLKEM768 を申し出るのは OpenSSL 3.5 以上
+    // X25519MLKEM768 is offered only by OpenSSL 3.5 and later
     tool.canPq = m[1] === 'OpenSSL' && (+m[2] > 3 || (+m[2] === 3 && +m[3] >= 5));
     return tool;
   }
@@ -332,7 +332,7 @@
     return out;
   }
 
-  // ---- 証明書を、サーバーの証明書から上へ並べる ----
+  // ---- Order the certificates from the server certificate upward ----
 
   function orderChain(certs) {
     if (!certs.length) return [];
@@ -340,7 +340,7 @@
     var leaf = null;
     for (var i = 0; i < certs.length; i++) if (!certs[i].isCA) { leaf = certs[i]; break; }
     if (!leaf) {
-      // 認証局の証明書だけのとき。ほかの証明書の発行元になっていないものを起点にする。
+      // When there are only CA certificates. Start from one that is not the issuer of any other certificate.
       for (var j = 0; j < certs.length && !leaf; j++) {
         var used = false;
         for (var k = 0; k < certs.length; k++) {
@@ -365,7 +365,7 @@
     return chain;
   }
 
-  // 証明書に付いた署名から、署名した側（発行元）の鍵の種類を推し量る。
+  // Infer the key type of the signer (the issuer) from the signature on the certificate.
   function issuerKeyFromSignature(cert) {
     if (/^ecdsa/.test(cert.sigAlg)) {
       var curve = '';
@@ -379,15 +379,15 @@
   }
 
   function keyLabel(key) {
-    if (!key) return 'わからない';
-    if (key.type === 'EC') return key.curve || '楕円曲線（種類はわからない）';
-    if (key.type === 'RSA') return key.bits ? 'RSA ' + key.bits + ' ビット' : 'RSA';
+    if (!key) return 'unknown';
+    if (key.type === 'EC') return key.curve || 'elliptic curve (curve unknown)';
+    if (key.type === 'RSA') return key.bits ? 'RSA ' + key.bits + '-bit' : 'RSA';
     return key.type;
   }
 
   function isP256(key) { return !!key && key.type === 'EC' && key.curve === 'P-256'; }
 
-  // ---- 読んだものをまとめて判定する ----
+  // ---- Put together what was read and judge it ----
 
   function analyze(input) {
     var text = typeof input === 'string' ? input : '';
@@ -407,13 +407,13 @@
       chromeDate: CHROME_DATE,
       chain: chain,
       leaf: chain.length && !chain[0].isCA ? chain[0] : null,
-      cas: [],           // 認証局の鍵の一覧（下から順）
-      issuingCa: null,   // サーバー証明書を出した認証局
+      cas: [],           // list of CA keys (from the bottom up)
+      issuingCa: null,   // issuing CA of the server certificate
       caVerdict: 'unknown',   // hit | clear | unknown
       leafVerdict: 'unknown', // advise | clear | unknown
       kex: hs.kex, tls: hs.tls, tool: hs.tool, fromCurl: hs.fromCurl,
       kexVerdict: 'unknown',  // ok | advise | unknown
-      kexCaveat: false,       // 従来の方式でも、調べた側の openssl が古いだけかもしれない
+      kexCaveat: false,       // even when classical, it may only be that the openssl on the checking side is old
       problems: problems
     };
     if (!chain.length) return result;
@@ -421,14 +421,14 @@
     for (var i = 0; i < chain.length; i++) {
       var c = chain[i];
       if (i > 0 || c.isCA) {
-        result.cas.push({ name: c.subject.cn || c.subject.o || '（名前なし）', key: c.key, inferred: false, cert: c });
+        result.cas.push({ name: c.subject.cn || c.subject.o || '(no name)', key: c.key, inferred: false, cert: c });
       }
     }
-    // いちばん上の証明書を出した認証局は、証明書が手元にないので署名から推し量る。
+    // The issuing CA of the topmost certificate is inferred from the signature, because its certificate is not at hand.
     var top = chain[chain.length - 1];
     if (!top.selfSigned) {
       var k = issuerKeyFromSignature(top);
-      if (k) result.cas.push({ name: top.issuer.cn || top.issuer.o || '（名前なし）', key: k, inferred: true, cert: null });
+      if (k) result.cas.push({ name: top.issuer.cn || top.issuer.o || '(no name)', key: k, inferred: true, cert: null });
     }
     result.issuingCa = result.leaf ? (result.cas[0] || null) : null;
 
@@ -448,9 +448,9 @@
     return result;
   }
 
-  // ---- サイトのアドレス ----
+  // ---- Site address ----
 
-  // 入力からホスト名だけを取り出す。コマンドに入れるので、使える文字を絞る。
+  // Take only the host name out of the input. It goes into a command, so the allowed characters are restricted.
   function normalizeHost(input) {
     var s = String(input || '').trim();
     if (!s) return '';

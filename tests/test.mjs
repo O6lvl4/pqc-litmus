@@ -1,4 +1,4 @@
-// node tests/test.mjs で動かす。外へはつながない。
+// Run with node tests/test.mjs. It makes no outside connections.
 import assert from 'node:assert';
 import fs from 'node:fs';
 import * as PQC from '../web/src/lib/pqc.js';
@@ -11,7 +11,7 @@ function test(name, fn) {
   console.log('ok  ' + name);
 }
 
-test('OpenSSL 3.5 の結果: 認証局の鍵が P-256 なら当てはまる', () => {
+test('OpenSSL 3.5 output: affected when the CA key is P-256', () => {
   const r = PQC.analyze(read('ossl35-example.com.txt'));
   assert.strictEqual(r.chain.length, 4);
   assert.strictEqual(r.leaf.subject.cn, 'example.com');
@@ -24,23 +24,23 @@ test('OpenSSL 3.5 の結果: 認証局の鍵が P-256 なら当てはまる', ()
   assert.strictEqual(r.kexVerdict, 'ok');
   assert.strictEqual(r.tls, 'TLSv1.3');
   assert.strictEqual(r.tool.canPq, true);
-  // いちばん上の証明書は RSA の認証局が署名している（署名から推定）
+  // the topmost certificate is signed by an RSA CA (inferred from the signature)
   const last = r.cas[r.cas.length - 1];
   assert.strictEqual(last.inferred, true);
   assert.strictEqual(last.key.type, 'RSA');
 });
 
-test('macOS に最初から入っている openssl（LibreSSL）の結果も読める', () => {
+test('output of the openssl that ships with macOS (LibreSSL) can be read too', () => {
   const r = PQC.analyze(read('libre-example.com.txt'));
   assert.strictEqual(r.caVerdict, 'hit');
   assert.strictEqual(PQC.keyLabel(r.issuingCa.key), 'P-256');
   assert.strictEqual(r.kex.name, 'X25519');
   assert.strictEqual(r.kexVerdict, 'advise');
-  assert.strictEqual(r.kexCaveat, true); // LibreSSL は新しい鍵交換を申し出ない
+  assert.strictEqual(r.kexCaveat, true); // LibreSSL does not offer the new key exchange
   assert.strictEqual(r.tool.name, 'LibreSSL');
 });
 
-test('curl -sv の行だけでも読める', () => {
+test('curl -sv lines alone can be read too', () => {
   const r = PQC.analyze(read('curl-example.com.txt'));
   assert.strictEqual(r.chain.length, 4);
   assert.strictEqual(r.caVerdict, 'hit');
@@ -49,7 +49,7 @@ test('curl -sv の行だけでも読める', () => {
   assert.strictEqual(r.kexVerdict, 'ok');
 });
 
-test('サーバー証明書だけでも、署名の長さから認証局の鍵がわかる', () => {
+test('with only the server certificate, the signature length still shows the CA key', () => {
   const text = read('ossl35-example.com.txt');
   const first = /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/.exec(text)[0];
   const r = PQC.analyze(first);
@@ -58,12 +58,12 @@ test('サーバー証明書だけでも、署名の長さから認証局の鍵�
   assert.strictEqual(PQC.keyLabel(r.issuingCa.key), 'P-256');
   assert.strictEqual(r.caVerdict, 'hit');
   assert.strictEqual(r.kexVerdict, 'unknown');
-  // バイナリ（DER）で渡しても同じ
+  // the same when passed as binary (DER)
   const der = PQC.pemBlocks(first)[0];
   assert.strictEqual(PQC.analyze(der).caVerdict, 'hit');
 });
 
-test('openssl の a:PKEY の行だけでも読める（P-384 の認証局は当てはまらない）', () => {
+test('openssl a:PKEY lines alone can be read too (a P-384 CA is not affected)', () => {
   const text = [
     'Certificate chain',
     ' 0 s:CN=site.example',
@@ -79,10 +79,10 @@ test('openssl の a:PKEY の行だけでも読める（P-384 の認証局は当�
   assert.strictEqual(r.caVerdict, 'clear');
   assert.strictEqual(r.leafVerdict, 'advise');
   assert.strictEqual(r.kexVerdict, 'advise');
-  assert.strictEqual(r.kexCaveat, false); // 3.5 で従来の方式なら、サーバーの側が未対応
+  assert.strictEqual(r.kexCaveat, false); // classical with 3.5 means the server side does not support it
 });
 
-test('RSA のチェーンは当てはまらない', () => {
+test('an RSA chain is not affected', () => {
   const text = [
     '* SSL connection using TLSv1.3 / TLS_AES_128_GCM_SHA256 / X25519MLKEM768 / RSASSA-PSS',
     '*   issuer: C=US; O=Example; CN=Example RSA 2048 M04',
@@ -92,16 +92,16 @@ test('RSA のチェーンは当てはまらない', () => {
   const r = PQC.analyze(text);
   assert.strictEqual(r.caVerdict, 'clear');
   assert.strictEqual(r.leafVerdict, 'clear');
-  assert.strictEqual(PQC.keyLabel(r.issuingCa.key), 'RSA 2048 ビット');
+  assert.strictEqual(PQC.keyLabel(r.issuingCa.key), 'RSA 2048-bit');
 });
 
-test('読めない入力では判定しない', () => {
-  const r = PQC.analyze('こんにちは');
+test('unreadable input is not judged', () => {
+  const r = PQC.analyze('hello');
   assert.strictEqual(r.chain.length, 0);
   assert.strictEqual(r.caVerdict, 'unknown');
 });
 
-test('アドレスからホスト名だけを取り出す', () => {
+test('takes only the host name out of an address', () => {
   assert.strictEqual(PQC.normalizeHost('https://Example.com/path?q=1'), 'example.com');
   assert.strictEqual(PQC.normalizeHost('  www.example.co.jp '), 'www.example.co.jp');
   assert.strictEqual(PQC.normalizeHost('example.com:8443'), 'example.com');
@@ -112,8 +112,8 @@ test('アドレスからホスト名だけを取り出す', () => {
   assert.ok(!/[^a-z0-9.:\- \/<>;&12]/.test(PQC.opensslCommand('example.com').replace(/openssl|version|s_client|connect|servername|showcerts|dev|null/g, '')));
 });
 
-test('期限までの日数', () => {
+test('days until the deadline', () => {
   assert.strictEqual(PQC.daysUntil('2027-03-15', new Date('2026-12-03T12:00:00+09:00').getTime()), 102);
 });
 
-console.log(passed + ' 件すべて通りました');
+console.log(passed + ' tests, all passed');

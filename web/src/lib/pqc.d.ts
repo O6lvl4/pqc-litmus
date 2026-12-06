@@ -1,4 +1,4 @@
-// pqc.js の型。画面（api.ts）から使うものだけを書いてある。
+// Types for pqc.js. Only what the UI (api.ts) uses is written here.
 
 export type PqcName = { cn: string; o: string; raw: string };
 export type PqcKey = { type: string; curve: string; bits: number };
