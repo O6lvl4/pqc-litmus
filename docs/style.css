@@ -149,6 +149,7 @@ textarea {
 .verdict.unknown { background: var(--unknown-bg); border-color: var(--unknown-line); color: var(--unknown-text); }
 
 .tablewrap { overflow-x: auto; margin: 0 0 14px; }
+.tablewrap table { min-width: 560px; } /* 狭い画面では、表を横に送って読む */
 table { border-collapse: collapse; width: 100%; font-size: 15px; }
 th, td { border: 1px solid var(--border); padding: 8px 10px; text-align: left; vertical-align: top; }
 th { background: var(--code-bg); font-weight: 600; }
