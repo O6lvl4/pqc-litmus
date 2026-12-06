@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>pqc-litmus</title>
+  <rect width="64" height="64" rx="14" fill="#0b1628"/>
+  <rect x="19" y="7" width="26" height="50" rx="4" fill="#f6f7f9"/>
+  <rect x="24" y="27" width="16" height="11" rx="2" fill="#cc9a2a"/>
+  <rect x="24" y="42" width="16" height="11" rx="2" fill="#3b8c65"/>
+</svg>

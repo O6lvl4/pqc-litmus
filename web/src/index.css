@@ -99,42 +99,68 @@
   position: relative;
   max-width: 680px;
   margin-bottom: 38px;
-  padding-top: 22px;
 }
-.intro::before {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 54px;
-  height: 3px;
-  content: "";
-  background: var(--accent);
+/* サイトの名前がいちばん大きく、その下の見出しは添え書きの大きさにする。 */
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.17em;
+  margin-bottom: 18px;
+  color: var(--text);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: clamp(38px, 8.4vw, 60px);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  text-decoration: none;
+}
+.brand > span:first-child {
+  color: var(--muted);
+  font-weight: 500;
+}
+/* 名前のハイフンを、色の付く場所が2つある試験紙として描く。大きさは文字に合わせて変わる。 */
+.brand .strip {
+  display: inline-flex;
+  width: 1.22em;
+  height: 0.42em;
+  align-items: stretch;
+  justify-content: flex-end;
+  gap: 0.07em;
+  padding: 0.075em;
+  border: max(1px, 0.03em) solid var(--strong);
+  border-radius: 0.11em;
+  background: var(--raised);
+}
+.brand .strip i {
+  width: 0.25em;
+  border-radius: 0.045em;
+  transition:
+    opacity 500ms ease,
+    background-color 500ms ease;
+}
+.brand .strip i:first-child {
+  background: var(--orange-border);
+}
+.brand .strip i:last-child {
+  background: var(--green-border);
+}
+.brand .strip.is-affected i:last-child,
+.brand .strip.is-not_affected i:first-child {
+  opacity: 0.16;
+}
+.brand .strip.is-unknown i {
+  background: var(--gray-border);
 }
 .intro h1 {
-  font-size: clamp(31px, 5.8vw, 46px);
+  font-size: clamp(20px, 3.6vw, 26px);
   font-weight: 720;
-  letter-spacing: -0.045em;
-  line-height: 1.28;
+  letter-spacing: -0.02em;
+  line-height: 1.5;
   text-wrap: balance;
 }
-.intro h1 span,
 .intro h1 strong {
-  display: block;
-}
-.intro h1 strong {
-  position: relative;
-  width: fit-content;
   color: var(--accent);
   font-weight: 760;
-}
-.intro h1 strong::after {
-  position: absolute;
-  right: -18px;
-  bottom: 0.18em;
-  width: 10px;
-  height: 10px;
-  border: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
-  content: "";
 }
 .intro p {
   max-width: 610px;

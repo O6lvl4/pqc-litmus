@@ -244,6 +244,20 @@ function ResultView({ result }: { result: Result }) {
   );
 }
 
+// サイトの名前。ハイフンを試験紙の形で描いていて、判定が出ると当てはまる側の色だけが残ります。
+function Brand({ verdict }: { verdict?: Verdict }) {
+  return (
+    <a className="brand" href="./" aria-label="pqc-litmus">
+      <span aria-hidden="true">pqc</span>
+      <span className={verdict ? `strip is-${verdict}` : "strip"} aria-hidden="true">
+        <i />
+        <i />
+      </span>
+      <span aria-hidden="true">litmus</span>
+    </a>
+  );
+}
+
 export default function App() {
   const initial = new URLSearchParams(location.search).get("url") || "";
   const [url, setUrl] = useState(initial);
@@ -286,6 +300,7 @@ export default function App() {
       <div className="shell">
         <div className="hero">
           <header className="intro">
+            <Brand verdict={result?.verdict.certificate} />
             <h1>
               <span>サイトの証明書と鍵交換を</span>
               <strong>確かめる</strong>
