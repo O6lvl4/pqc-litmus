@@ -104,7 +104,7 @@ test "the pem field is the certificates as they were sent, 64 characters a line"
 test "a chain of RSA and P-384 authorities is clear" {
   let chain = [cert("site", "ca", rsa(2048), "sha256WithRSAEncryption", 0), cert("ca", "root", rsa(2048), "sha384WithRSAEncryption", 0)]
   let cas = judge.authorities(chain)
-  assert_eq(list.map(cas, (ca) => judge.key_label(ca.key)), ["RSA 2048 ビット", "RSA"])
+  assert_eq(list.map(cas, (ca) => judge.key_label(ca.key)), ["RSA 2048-bit", "RSA"])
   assert_eq(judge.ca_verdict(cas), "clear")
   assert_eq(judge.ca_verdict(judge.authorities([cert("site", "ca", ec("P-256"), "ecdsa-with-SHA384", 48), cert("ca", "root", ec("P-384"), "ecdsa-with-SHA384", 48)])), "clear")
 }
@@ -143,19 +143,19 @@ test "keys are labelled the way the page shows them" {
   assert_eq(judge.key_label(ec("P-256")), "P-256")
   assert_eq(judge.key_label(ec("P-384")), "P-384")
   assert_eq(judge.key_label(ec("P-521")), "P-521")
-  assert_eq(judge.key_label(ec("")), "楕円曲線（種類はわからない）")
+  assert_eq(judge.key_label(ec("")), "elliptic curve (curve unknown)")
   assert_eq(judge.key_label(ec("1.3.36.3.3.2.8.1.1.7")), "1.3.36.3.3.2.8.1.1.7")
-  assert_eq(judge.key_label(rsa(2048)), "RSA 2048 ビット")
-  assert_eq(judge.key_label(rsa(4096)), "RSA 4096 ビット")
+  assert_eq(judge.key_label(rsa(2048)), "RSA 2048-bit")
+  assert_eq(judge.key_label(rsa(4096)), "RSA 4096-bit")
   assert_eq(judge.key_label(rsa(0)), "RSA")
   assert_eq(judge.key_label(x509.Key { kind: "Ed25519", curve: "", bits: 0 }), "Ed25519")
   assert_eq(judge.key_label(x509.Key { kind: "ML-DSA-65", curve: "", bits: 0 }), "ML-DSA-65")
-  assert_eq(judge.key_label(x509.Key { kind: "", curve: "", bits: 0 }), "わからない")
+  assert_eq(judge.key_label(x509.Key { kind: "", curve: "", bits: 0 }), "unknown")
 }
 
 test "a certificate with no common name is shown by its organization" {
   assert_eq(judge.display_name(x509.Name { cn: "", o: "Example Org", raw: bytes.new() }), "Example Org")
-  assert_eq(judge.display_name(x509.Name { cn: "", o: "", raw: bytes.new() }), "（名前なし）")
+  assert_eq(judge.display_name(x509.Name { cn: "", o: "", raw: bytes.new() }), "(no name)")
 }
 
 test "a retry naming X25519MLKEM768 is post-quantum key exchange" {
@@ -198,7 +198,7 @@ test "a site that sent no certificate is a 502 that still tells the key exchange
   assert_eq(text(report, ["host"]), "tls13.example")
   assert_eq(text(report, ["pem"]), "")
   let site = site_of(report)
-  assert_eq(text(site, ["error"]), "証明書を受け取れませんでした（TLS 1.2 に対応していないサーバーです）")
+  assert_eq(text(site, ["error"]), "The site did not send a certificate (the server does not support TLS 1.2)")
   assert_eq(text(site, ["code"]), "no_certificate")
   assert_eq(value.get(site, "issuer"), some(value.null()))
   assert_eq(value.get(site, "leaf"), some(value.null()))
@@ -212,12 +212,12 @@ test "a site that was not reached is a 502 with every verdict unknown" {
   let report = judge.report("down.example", "2026-12-06T03:00:00Z", found([], judge.NOT_REACHED, none))
   assert_eq(value.get_int(report, "status"), some(502))
   let site = site_of(report)
-  assert_eq(text(site, ["error"]), "つながりませんでした")
+  assert_eq(text(site, ["error"]), "Could not connect to the site")
   assert_eq(text(site, ["code"]), "not_reached")
   assert_eq(value.get(site, "kex"), some(value.null()))
   assert_eq(value.get(site, "verdict"), some(value.object([("ca", value.string("unknown")), ("leaf", value.string("unknown")), ("kex", value.string("unknown"))])))
   // no reason given is the same as not reached
-  assert_eq(text(site_of(judge.report("down.example", "t", found([], "", none))), ["error"]), "つながりませんでした")
+  assert_eq(text(site_of(judge.report("down.example", "t", found([], "", none))), ["error"]), "Could not connect to the site")
 }
 
 test "a chain with a certificate that cannot be read is a 502, not a guess" {
@@ -226,16 +226,16 @@ test "a chain with a certificate that cannot be read is a 502, not a guess" {
   assert_eq(judge.read_chain(damaged), err(judge.UNREADABLE_CERTIFICATE))
   let report = judge.report("example.com", "t", found(damaged, "", some(PQ)))
   assert_eq(value.get_int(report, "status"), some(502))
-  assert_eq(text(site_of(report), ["error"]), "証明書を読み取れませんでした")
+  assert_eq(text(site_of(report), ["error"]), "The site sent a certificate that could not be read")
   assert_eq(text(site_of(report), ["code"]), "unreadable_certificate")
   assert_eq(text(report, ["pem"]), "")
-  assert_eq(text(site_of(judge.report("example.com", "t", found([bytes.from_string("not a certificate")], "", none))), ["error"]), "証明書を読み取れませんでした")
+  assert_eq(text(site_of(judge.report("example.com", "t", found([bytes.from_string("not a certificate")], "", none))), ["error"]), "The site sent a certificate that could not be read")
 }
 
 test "a refusal is a 400 with only the reason, as a sentence and as a word" {
   assert_eq(
-    judge.refusal("アドレスとして読めませんでした", "invalid_url"),
-    value.object([("status", value.int(400)), ("error", value.string("アドレスとして読めませんでした")), ("code", value.string("invalid_url"))]),
+    judge.refusal("Could not read this as an address", "invalid_url"),
+    value.object([("status", value.int(400)), ("error", value.string("Could not read this as an address")), ("code", value.string("invalid_url"))]),
   )
 }
 

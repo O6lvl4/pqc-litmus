@@ -6,11 +6,11 @@
 // private network or to a link-local address is refused.
 import net
 
-let UNREADABLE = "アドレスとして読めませんでした"
+let UNREADABLE = "Could not read this as an address"
 
-let IP_LITERAL = "IP アドレスではなく、サイトの名前を入れてください"
+let IP_LITERAL = "Enter the site's name, not an IP address"
 
-let NOT_PUBLIC = "この名前は、インターネット上の公開アドレスに引けませんでした"
+let NOT_PUBLIC = "This name does not lead to a public address on the internet"
 
 // The word a program reads for each of the refusals above. The sentence is
 // for a person and may be reworded or translated; the word does not change.

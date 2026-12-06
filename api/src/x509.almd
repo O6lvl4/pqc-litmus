@@ -4,11 +4,11 @@
 // server was asked, so every read is bounds-checked and a certificate that
 // cannot be read is an error value.
 
-let CUT_SHORT = "証明書のデータが途中で切れています"
+let CUT_SHORT = "The certificate data ends too early"
 
-let UNREADABLE = "証明書のデータの形式が読めません"
+let UNREADABLE = "The certificate data is in a form that cannot be read"
 
-let NOT_A_CERTIFICATE = "証明書ではないデータです"
+let NOT_A_CERTIFICATE = "The data is not a certificate"
 
 // ---- DER (how a certificate is laid out) ----
 

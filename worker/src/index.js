@@ -60,7 +60,7 @@ export default {
     }
     // `error` is a sentence for a person; `code` is the word a program reads. The sentence
     // may be reworded or translated; the code does not change.
-    if (request.method !== "GET") return json({ error: "GET だけを受け付けます", code: "method_not_allowed" }, 405, cors);
+    if (request.method !== "GET") return json({ error: "Only GET is accepted", code: "method_not_allowed" }, 405, cors);
 
     if (url.pathname === "/") {
       return json({ name: "pqc-litmus", usage: "/check?host=example.com" }, 200, cors);
@@ -69,11 +69,11 @@ export default {
 
     const host = normalizeHost(url.searchParams.get("host"));
     if (!host && isIpAddress(url.searchParams.get("host"))) {
-      return json({ error: "IP アドレスではなく、サイトの名前を入れてください", code: "ip_address" }, 400, cors);
+      return json({ error: "Enter the site's name, not an IP address", code: "ip_address" }, 400, cors);
     }
     if (!host) {
       return json(
-        { error: "アドレスを読み取れませんでした。www.example.co.jp のような形で入れてください", code: "invalid_url" },
+        { error: "Could not read the address. Enter it in a form such as www.example.com", code: "invalid_url" },
         400,
         cors,
       );
@@ -84,7 +84,7 @@ export default {
       const { success } = await env.RATE_LIMITER.limit({ key });
       if (!success) {
         return json(
-          { error: "回数の上限に達しました。1分ほど待ってから、もう一度試してください", code: "rate_limited" },
+          { error: "The request limit was reached. Wait about a minute and try again", code: "rate_limited" },
           429,
           { ...cors, "retry-after": "60" },
         );
@@ -102,7 +102,7 @@ export default {
       });
     } catch {
       return json(
-        { error: "調べる側の準備ができていません。少し待ってから、もう一度試してください", code: "not_ready" },
+        { error: "The checker is not ready yet. Wait a moment and try again", code: "not_ready" },
         503,
         cors,
       );
@@ -125,7 +125,7 @@ export class Checker extends DurableObject {
 
   async fetch(request) {
     const container = this.ctx.container;
-    if (!container) return json({ error: "コンテナが設定されていません", code: "check_failed" }, 500);
+    if (!container) return json({ error: "The container is not configured", code: "check_failed" }, 500);
 
     const url = new URL(request.url);
     const host = url.searchParams.get("host") || "";
@@ -147,7 +147,7 @@ export class Checker extends DurableObject {
 
     // One container runs only so many checks at once; the rest are turned away, not queued.
     if (this.running >= MAX_PARALLEL) {
-      return json({ error: "混み合っています。少し待ってから、もう一度試してください", code: "busy" }, 503);
+      return json({ error: "The checker is busy. Wait a moment and try again", code: "busy" }, 503);
     }
     this.running++;
     let text = "";
@@ -174,7 +174,7 @@ export class Checker extends DurableObject {
     if (!text) {
       status = 504;
       body = JSON.stringify({
-        error: "時間内に調べ終わりませんでした。サイトから返事がないか、外からはつなげないサイトです",
+        error: "The check did not finish in time. The site did not reply, or it cannot be reached from outside",
         code: "timeout",
       });
     } else {
@@ -183,7 +183,7 @@ export class Checker extends DurableObject {
         data = JSON.parse(text);
       } catch {
         return json(
-          { error: "調べる処理が結果を返しませんでした。少し待ってから、もう一度試してください", code: "check_failed" },
+          { error: "The check returned no result. Wait a moment and try again", code: "check_failed" },
           502,
         );
       }

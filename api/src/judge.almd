@@ -1,7 +1,7 @@
 // Turns what was read from a site into the answer the page shows: whether a
 // certificate authority in the chain uses an ECDSA P-256 key (which Chrome
 // stops trusting on 2027-03-15), and whether the server can exchange keys
-// with X25519MLKEM768. The rules are those of docs/pqc.js (`analyze`) and of
+// with X25519MLKEM768. The rules are those of web/src/lib/pqc.js (`analyze`) and of
 // cmd/pqc-litmus/tls.go (`judgeSite`).
 import base64
 import self.tls
@@ -9,11 +9,11 @@ import self.x509
 
 let TOOL = "pqc-litmus probe"
 
-let NOT_REACHED = "つながりませんでした"
+let NOT_REACHED = "Could not connect to the site"
 
-let NO_CERTIFICATE = "証明書を受け取れませんでした（TLS 1.2 に対応していないサーバーです）"
+let NO_CERTIFICATE = "The site did not send a certificate (the server does not support TLS 1.2)"
 
-let UNREADABLE_CERTIFICATE = "証明書を読み取れませんでした"
+let UNREADABLE_CERTIFICATE = "The site sent a certificate that could not be read"
 
 // The word a program reads for each of the problems above. The sentence is
 // for a person and may be reworded or translated; the word does not change.
@@ -55,9 +55,9 @@ fn kex_verdict(kex: Kex?) -> String = match kex {
 // ---- keys ----
 
 fn key_label(key: x509.Key) -> String = match key.kind {
-  "EC" => if key.curve == "" then "楕円曲線（種類はわからない）" else key.curve,
-  "RSA" => if key.bits > 0 then "RSA ${key.bits} ビット" else "RSA",
-  "" => "わからない",
+  "EC" => if key.curve == "" then "elliptic curve (curve unknown)" else key.curve,
+  "RSA" => if key.bits > 0 then "RSA ${key.bits}-bit" else "RSA",
+  "" => "unknown",
   other => other,
 }
 
@@ -99,7 +99,7 @@ fn sized_elsewhere(kind: String) -> x509.Key = x509.Key { kind: kind, curve: "",
 
 // ---- the chain ----
 
-fn display_name(name: x509.Name) -> String = if name.cn != "" then name.cn else if name.o != "" then name.o else "（名前なし）"
+fn display_name(name: x509.Name) -> String = if name.cn != "" then name.cn else if name.o != "" then name.o else "(no name)"
 
 // A certificate authority whose key signs something in the chain.
 type Authority = { name: String, key: x509.Key, inferred: Bool }
