@@ -1,8 +1,8 @@
-# pqc-litmus の API を Cloudflare に出す。
+# Puts the pqc-litmus API on Cloudflare.
 #
-# Cloudflare の Terraform プロバイダー（v5.30.0 の時点）には、コンテナのイメージを載せるリソースがない。
-# コンテナ付きの Worker を出す公式の手順は wrangler deploy なので、その部分だけは
-# terraform_data から deploy.sh を呼んでいる。独自ドメインは Terraform のリソースで管理する。
+# Cloudflare's Terraform provider (as of v5.30.0) has no resource that uploads a container image.
+# The documented way to ship a Worker with a container is `wrangler deploy`, so that one step is
+# deploy.sh, called from terraform_data. A custom domain is a Terraform resource.
 
 terraform {
   required_version = ">= 1.6"
@@ -15,17 +15,17 @@ terraform {
   }
 }
 
-# 認証は環境変数 CLOUDFLARE_API_TOKEN で渡す。
+# Authentication comes from the environment variable CLOUDFLARE_API_TOKEN.
 provider "cloudflare" {}
 
 locals {
   root = abspath("${path.module}/..")
 
-  # ここに並べたファイルのどれかが変わったら、デプロイし直す。
+  # A change in any of these files deploys again.
   sources = concat(
     sort(tolist(fileset(local.root, "api/src/**"))),
+    sort(tolist(fileset(local.root, "worker/src/**"))),
     [
-      "worker/src/index.js",
       "worker/wrangler.jsonc",
       "worker/Dockerfile",
       "worker/package-lock.json",
@@ -35,11 +35,11 @@ locals {
   source_hash = sha256(join("\n", [for f in local.sources : "${f} ${filesha256("${local.root}/${f}")}"]))
 }
 
-# Almide の wasm をビルドし、Worker とコンテナを wrangler でデプロイする。
+# Builds the Almide wasm and deploys the Worker and its container with wrangler.
 resource "terraform_data" "deploy" {
   triggers_replace = [local.source_hash, var.allowed_origins]
 
-  # destroy のときに使う値は、ここに入れておく必要がある。
+  # The values a destroy needs have to be kept here.
   input = {
     root       = local.root
     account_id = var.account_id
@@ -64,8 +64,8 @@ resource "terraform_data" "deploy" {
   }
 }
 
-# 独自ドメインで出すとき（hostname を渡したとき）だけ作る。
-# 渡さなければ、wrangler が出力する workers.dev のアドレスで動く。
+# Made only for a custom domain (when hostname is given).
+# Without one, the API answers at the workers.dev address wrangler prints.
 resource "cloudflare_workers_custom_domain" "api" {
   count = var.hostname == "" ? 0 : 1
 
