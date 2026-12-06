@@ -1,5 +1,5 @@
 /*
- * pqc-check: 証明書のファイルと、openssl / curl の結果を読む。
+ * pqc-litmus: 証明書のファイルと、openssl / curl の結果を読む。
  * ブラウザと Node.js の両方で動く。外へは何も送らない。
  */
 (function (root, factory) {

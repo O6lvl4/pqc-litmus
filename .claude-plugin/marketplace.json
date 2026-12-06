@@ -1,13 +1,13 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
-  "name": "pqc-check",
-  "description": "Claude Code marketplace for pqc-check",
+  "name": "pqc-litmus",
+  "description": "Claude Code marketplace for pqc-litmus",
   "owner": {
     "name": "O6lvl4"
   },
   "plugins": [
     {
-      "name": "pqc-check",
+      "name": "pqc-litmus",
       "description": "自社のサイトの証明書と鍵交換を調べ、Chrome の 2027年3月15日の変更（P-256 の鍵を使う認証局を信頼しない）に当てはまるかを報告するスキル",
       "version": "0.1.0",
       "author": {
@@ -15,8 +15,8 @@
       },
       "source": "./",
       "category": "security",
-      "homepage": "https://o6lvl4.github.io/pqc-check/",
-      "repository": "https://github.com/O6lvl4/pqc-check",
+      "homepage": "https://o6lvl4.github.io/pqc-litmus/",
+      "repository": "https://github.com/O6lvl4/pqc-litmus",
       "license": "MIT"
     }
   ]

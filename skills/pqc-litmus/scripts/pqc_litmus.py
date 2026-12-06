@@ -2,9 +2,9 @@
 """サイトの証明書と鍵交換を openssl で調べて、Chrome の変更に当てはまるかを出す。
 
 使い方:
-  pqc_check.py example.com www.example.co.jp
-  pqc_check.py -f domains.txt --markdown
-  pqc_check.py -f domains.txt --markdown --save-json docs/report.json
+  pqc_litmus.py example.com www.example.co.jp
+  pqc_litmus.py -f domains.txt --markdown
+  pqc_litmus.py -f domains.txt --markdown --save-json docs/report.json
 
 Python の標準ライブラリと openssl コマンドだけを使う。
 鍵交換（X25519MLKEM768）まで調べるには、OpenSSL 3.5 以上が要る。

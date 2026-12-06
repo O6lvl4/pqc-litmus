@@ -1,12 +1,12 @@
 {
-  "name": "pqc-check",
+  "name": "pqc-litmus",
   "description": "自社のサイトの証明書と鍵交換を調べ、Chrome の 2027年3月15日の変更（P-256 の鍵を使う認証局を信頼しない）に当てはまるかを報告するスキル",
   "version": "0.1.0",
   "skills": "./skills/",
   "author": {
     "name": "O6lvl4"
   },
-  "homepage": "https://o6lvl4.github.io/pqc-check/",
-  "repository": "https://github.com/O6lvl4/pqc-check",
+  "homepage": "https://o6lvl4.github.io/pqc-litmus/",
+  "repository": "https://github.com/O6lvl4/pqc-litmus",
   "license": "MIT"
 }

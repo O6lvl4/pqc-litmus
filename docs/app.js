@@ -1,4 +1,4 @@
-/* pqc-check: 画面の動き。判定は pqc.js がする。 */
+/* pqc-litmus: 画面の動き。判定は pqc.js がする。 */
 (function () {
   'use strict';
 

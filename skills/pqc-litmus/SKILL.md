@@ -1,9 +1,9 @@
 ---
-name: pqc-check
+name: pqc-litmus
 description: 自社のサイトの証明書と鍵交換を openssl で調べ、Chrome が 2027年3月15日から P-256 の鍵を使う認証局を信頼しなくなる変更に当てはまるかを報告する。認証局の鍵、サーバー証明書の鍵、鍵交換（X25519MLKEM768）を確かめ、非エンジニアにも読める説明、一覧表（暗号の棚卸し）、提供元への問い合わせの文面までを作る。「うちのサイトは 3月15日の Chrome の変更に当てはまる？」「証明書の認証局が P-256 か調べて」「耐量子暗号の対応状況を見て」「暗号の棚卸しをして」「ES256 や P-256 を使っている場所を探して」と言われたときに使う。証明書の期限切れの監視や、TLS の設定全般の診断には使わない。
 ---
 
-# pqc-check
+# pqc-litmus
 
 サイトのアドレスを受け取り、次の4つの場所を確かめて報告する。
 
@@ -22,11 +22,11 @@ description: 自社のサイトの証明書と鍵交換を openssl で調べ、C
 
 ### 2. サイトを確かめる（1〜3）
 
-このスキルのフォルダにある `scripts/pqc_check.py` を動かす。Python の標準ライブラリと `openssl` コマンドだけを使う。
+このスキルのフォルダにある `scripts/pqc_litmus.py` を動かす。Python の標準ライブラリと `openssl` コマンドだけを使う。
 
 ```
-python3 <このスキルのフォルダ>/scripts/pqc_check.py --json example.com www.example.co.jp
-python3 <このスキルのフォルダ>/scripts/pqc_check.py -f domains.txt --markdown
+python3 <このスキルのフォルダ>/scripts/pqc_litmus.py --json example.com www.example.co.jp
+python3 <このスキルのフォルダ>/scripts/pqc_litmus.py -f domains.txt --markdown
 ```
 
 JSON の `verdict` は次の値を取る。

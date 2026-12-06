@@ -1,4 +1,4 @@
-# pqc-check
+# pqc-litmus
 
 自分のサイトが、Chrome の 2027年3月15日の変更に当てはまるかを確かめるためのリポジトリです。
 
@@ -11,14 +11,14 @@ Chrome は 2026年12月3日に、P-256 という種類の鍵を使う認証局�
 
 | 使う人 | 入っているもの | 場所 |
 | --- | --- | --- |
-| コマンドを使わない人 | 確認用のページ | <https://o6lvl4.github.io/pqc-check/> |
-| コマンドを使う人 | サイトをまとめて確かめるスクリプト | `skills/pqc-check/scripts/pqc_check.py` |
-| Claude Code を使う人 | 調べて報告と問い合わせの文面まで作るスキル | `skills/pqc-check/` |
+| コマンドを使わない人 | 確認用のページ | <https://o6lvl4.github.io/pqc-litmus/> |
+| コマンドを使う人 | サイトをまとめて確かめるスクリプト | `skills/pqc-litmus/scripts/pqc_litmus.py` |
+| Claude Code を使う人 | 調べて報告と問い合わせの文面まで作るスキル | `skills/pqc-litmus/` |
 | 会社で続けて見ておきたい人 | 毎日確かめて表にする GitHub Actions | `.github/workflows/pages.yml` と `domains.txt` |
 
 ## 確認用のページ
 
-<https://o6lvl4.github.io/pqc-check/>
+<https://o6lvl4.github.io/pqc-litmus/>
 
 証明書のファイルか、コマンドの結果を入れると、やさしい言葉で読み解きます。
 
@@ -34,7 +34,7 @@ Chrome は 2026年12月3日に、P-256 という種類の鍵を使う認証局�
 Python 3 と `openssl` コマンドがあれば動きます。ほかに入れるものはありません。
 
 ```
-$ python3 skills/pqc-check/scripts/pqc_check.py example.com
+$ python3 skills/pqc-litmus/scripts/pqc_litmus.py example.com
 example.com
   証明書を出した認証局  Cloudflare TLS Issuing ECC CA 3（鍵は P-256）
   2027年3月15日の変更   当てはまる。証明書がこのままなら、2027年3月15日から Chrome で警告画面が出る
@@ -49,20 +49,20 @@ example.com
 
 | 使い方 | コマンド |
 | --- | --- |
-| いくつかのサイトを確かめる | `pqc_check.py example.com www.example.co.jp` |
-| ファイルに書いた一覧を確かめる | `pqc_check.py -f domains.txt` |
-| Markdown の表で出す | `pqc_check.py -f domains.txt --markdown` |
-| JSON で出す | `pqc_check.py -f domains.txt --json` |
-| 当てはまるサイトがあれば終了コードを 2 にする | `pqc_check.py -f domains.txt --strict` |
-| 使う openssl を指定する | `pqc_check.py --openssl /opt/homebrew/bin/openssl example.com` |
+| いくつかのサイトを確かめる | `pqc_litmus.py example.com www.example.co.jp` |
+| ファイルに書いた一覧を確かめる | `pqc_litmus.py -f domains.txt` |
+| Markdown の表で出す | `pqc_litmus.py -f domains.txt --markdown` |
+| JSON で出す | `pqc_litmus.py -f domains.txt --json` |
+| 当てはまるサイトがあれば終了コードを 2 にする | `pqc_litmus.py -f domains.txt --strict` |
+| 使う openssl を指定する | `pqc_litmus.py --openssl /opt/homebrew/bin/openssl example.com` |
 
 鍵交換（X25519MLKEM768）まで確かめるには、OpenSSL 3.5 以上が要ります。macOS に最初から入っている `openssl` は LibreSSL で、新しい鍵交換を申し出ません。その場合、認証局の鍵とサーバー証明書の鍵は判定し、鍵交換は「調べられない」と出します。
 
 ## Claude Code のスキル
 
 ```
-/plugin marketplace add O6lvl4/pqc-check
-/plugin install pqc-check@pqc-check
+/plugin marketplace add O6lvl4/pqc-litmus
+/plugin install pqc-litmus@pqc-litmus
 ```
 
 入れたあとは、「example.co.jp が 3月15日の Chrome の変更に当てはまるか調べて」のように頼みます。スキルは上のスクリプトを動かして、次のものを作ります。
@@ -81,7 +81,7 @@ example.com
 3. fork したリポジトリの Settings の Pages を開き、Source を「GitHub Actions」にします。
 4. Actions のタブを開き、ワークフローを有効にします。
 
-`https://<アカウント名>.github.io/pqc-check/` に、確かめた結果の表が出ます。確かめるのは、`main` に push したときと、毎日 9時23分ごろ（日本時間）です。
+`https://<アカウント名>.github.io/pqc-litmus/` に、確かめた結果の表が出ます。確かめるのは、`main` に push したときと、毎日 9時23分ごろ（日本時間）です。
 
 公開の fork では、`domains.txt` と結果の表がだれにでも見えます。公開したくないアドレスは書かないでください。その場合は、スクリプトを手元か社内の CI で動かします。
 
