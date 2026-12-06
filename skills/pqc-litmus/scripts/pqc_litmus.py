@@ -154,13 +154,30 @@ def parse_kex(text):
     return {"name": name, "pq": bool(re.search(r"MLKEM|ML-KEM|Kyber", name, re.I))}
 
 
-def check_site(openssl, tool, host, port, timeout):
+def fetch_site(openssl, host, port, timeout, connect_to=None):
+    """サイトにつないで、openssl s_client の出力を返す。
+
+    connect_to に IP アドレスを渡すと、名前を引き直さずにそのアドレスへつなぐ（SNI は host のまま）。
+    """
+    target = connect_to or host
+    if ":" in target:  # IPv6
+        target = "[%s]" % target
+    code, out, _ = run(
+        [openssl, "s_client", "-connect", "%s:%d" % (target, port), "-servername", host, "-showcerts"],
+        timeout=timeout)
+    return code, out
+
+
+def check_site(openssl, tool, host, port, timeout, connect_to=None):
+    code, out = fetch_site(openssl, host, port, timeout, connect_to)
+    return judge_site(openssl, tool, host, port, code, out)
+
+
+def judge_site(openssl, tool, host, port, code, out):
+    """openssl s_client の出力から、証明書チェーンと鍵交換を読んで判定する。"""
     site = {"host": host, "port": port, "error": "", "tls": "", "issuer": None, "leaf": None,
             "kex": None, "p256_cas": [], "chain": [],
             "verdict": {"ca": "unknown", "leaf": "unknown", "kex": "unknown"}}
-    code, out, err = run(
-        [openssl, "s_client", "-connect", "%s:%d" % (host, port), "-servername", host, "-showcerts"],
-        timeout=timeout)
     pems = PEM_RE.findall(out)
     if not pems:
         site["error"] = "時間内に返事がありませんでした" if code == 124 else "つながりませんでした"

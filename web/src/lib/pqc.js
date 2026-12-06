@@ -1,12 +1,7 @@
 /*
- * pqc-litmus: 証明書のファイルと、openssl / curl の結果を読む。
- * ブラウザと Node.js の両方で動く。外へは何も送らない。
+ * pqc-litmus: 証明書（PEM）と、openssl / curl の結果を読んで判定する。
+ * ブラウザと Node.js の両方で動く ES モジュール。外へは何も送らない。
  */
-(function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory();
-  else root.PQC = factory();
-})(typeof self !== 'undefined' ? self : this, function () {
-  'use strict';
 
   var CHROME_DATE = '2027-03-15';
 
@@ -478,16 +473,15 @@
     return Math.ceil((t - (now || Date.now())) / 86400000);
   }
 
-  return {
-    CHROME_DATE: CHROME_DATE,
-    analyze: analyze,
-    parseCert: parseCert,
-    pemBlocks: pemBlocks,
-    keyLabel: keyLabel,
-    isP256: isP256,
-    normalizeHost: normalizeHost,
-    opensslCommand: opensslCommand,
-    describeKex: describeKex,
-    daysUntil: daysUntil
-  };
-});
+export {
+  CHROME_DATE,
+  analyze,
+  parseCert,
+  pemBlocks,
+  keyLabel,
+  isP256,
+  normalizeHost,
+  opensslCommand,
+  describeKex,
+  daysUntil
+};

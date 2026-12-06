@@ -1,0 +1,38 @@
+// pqc-litmus probe: tells whether a site's certificate chain uses ECDSA P-256
+// authority keys and whether its server supports the post-quantum key
+// exchange X25519MLKEM768, without any cryptography: it sends hand-built TLS
+// ClientHello messages to port 443 and reads what comes back in the clear.
+//
+//   nautra run --allow-net '*:443' pqc-litmus-probe.wasm HOST
+//
+// HOST is what a person typed (a name, a name with :443, or a URL). The
+// answer is one JSON object on one line of stdout, and the exit code is 0
+// whenever that line was printed: `status` in it is 200 for a site that was
+// judged, 400 for input that is not a public host name, and 502 for a site
+// that was not reached or sent no certificate. Nothing about the host is
+// written to stderr.
+import env
+import json
+import self.judge
+import self.probe
+import self.target
+
+// Any failure past the address check is the site not being reached: the
+// answer is still a JSON object.
+effect fn probed(host: String, address: String, checked_at: String) -> Value = {
+  let found = probe.check(address, host) ?? judge.Findings { ders: [], problem: judge.NOT_REACHED, kex: none }
+  judge.report(host, checked_at, found)
+}
+
+effect fn answer(input: String) -> Value = match target.parse_host(input) {
+  err(message) => judge.refusal(message),
+  ok(host) => match target.resolve(host) {
+    err(_) => judge.refusal(target.NOT_PUBLIC),
+    ok(address) => probed(host, address, datetime.to_iso(datetime.now()!))!,
+  },
+}
+
+effect fn main() -> Unit = {
+  let input = list.first(env.args()) |> option.to_result("usage: pqc-litmus-probe HOST")!
+  println(json.stringify(answer(input)!))
+}

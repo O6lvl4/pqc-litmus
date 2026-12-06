@@ -1,0 +1,180 @@
+// Tests for tls.almd. The expected ClientHello bytes were produced by the
+// reference probe (probe.py) with os.urandom fixed to the same values.
+import hex
+import self.tls
+
+fn fixed_random() -> Bytes = bytes.from_list(list.range(0, 32))
+
+fn fixed_session() -> Bytes = bytes.from_list(list.range(32, 64))
+
+fn unhex(text: String) -> Bytes = hex.decode(text) ?? bytes.new()
+
+fn record(kind: Int, payload: Bytes) -> Bytes = bytes.from_list([kind, 3, 3]) + tls.vec(2, payload)
+
+fn handshake(kind: Int, body: Bytes) -> Bytes = bytes.from_list([kind]) + tls.vec(3, body)
+
+// A ServerHello body: version, random, empty session id, suite, no compression, extensions.
+fn server_hello(random: Bytes, extensions: Bytes) -> Bytes =
+  bytes.from_list([3, 3]) + random + tls.vec(1, bytes.new()) + tls.u16(0x1301) + bytes.from_list([0]) + tls.vec(2, extensions)
+
+fn retry_random() -> Bytes = unhex(tls.HRR_RANDOM_HEX)
+
+fn retry_for(group: Int) -> Bytes =
+  server_hello(retry_random(), tls.ext(43, tls.u16(0x0304)) + tls.ext(51, tls.u16(group)))
+
+fn certificate_message(ders: List[Bytes]) -> Bytes =
+  tls.vec(3, ders |> list.fold(bytes.new(), (acc, der) => acc + tls.vec(3, der)))
+
+test "the TLS 1.2 hello is byte-for-byte the reference probe's" {
+  let hello = tls.client_hello("example.com", false, tls.CLASSICAL_GROUPS, fixed_random(), bytes.new())
+  assert_eq(hex.encode(hello), "160301007e0100007a0303000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f00000cc02bc02fc02cc030cca9cca80100004500000010000e00000b6578616d706c652e636f6d000a00080006001d00170018000d0012001004030804040105030805050108060601000b0002010000170000ff01000100")
+}
+
+test "the TLS 1.3 hello naming only X25519MLKEM768 is the reference probe's" {
+  let hello = tls.client_hello("example.com", true, [tls.X25519MLKEM768], fixed_random(), fixed_session())
+  assert_eq(hex.encode(hello), "16030100920100008e0303000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f00061301130213030100003f00000010000e00000b6578616d706c652e636f6d000a0004000211ec000d0012001004030804040105030805050108060601002b0003020304003300020000")
+}
+
+test "the TLS 1.3 hello naming the classical groups is the reference probe's" {
+  let hello = tls.client_hello("example.com", true, tls.CLASSICAL_GROUPS, fixed_random(), fixed_session())
+  assert_eq(hex.encode(hello), "1603010096010000920303000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f00061301130213030100004300000010000e00000b6578616d706c652e636f6d000a00080006001d00170018000d0012001004030804040105030805050108060601002b0003020304003300020000")
+}
+
+test "the hello's lengths describe the bytes that follow them" {
+  let hello = tls.client_hello("a.example", true, [tls.X25519MLKEM768], fixed_random(), fixed_session())
+  assert_eq(bytes.get_u8(hello, 0), some(22))
+  assert_eq(bytes.get_u16_be(hello, 3), some(bytes.len(hello) - 5))
+  assert_eq(bytes.get_u8(hello, 5), some(1))
+  assert_eq(tls.u24_at(hello, 6), ok(bytes.len(hello) - 9))
+  // an empty key_share is the last extension: type 51, length 2, an empty list
+  assert_eq(hex.encode(bytes.take_end(hello, 6)), "003300020000")
+}
+
+test "a message split over records and reads is put back together" {
+  let first = bytes.from_list(list.range(0, 200))
+  let second = bytes.from_list(list.range(0, 100))
+  let stream = handshake(tls.SERVER_HELLO, first) + handshake(tls.CERTIFICATE, second)
+  // three records that cut both messages, delivered in reads that cut the records
+  let wire = record(22, bytes.slice(stream, 0, 50)) + record(22, bytes.slice(stream, 50, 230)) + record(22, bytes.drop(stream, 230))
+  var reply = tls.empty_reply()
+  for piece in bytes.chunk(wire, 7) {
+    reply = tls.feed(reply, piece, [tls.CERTIFICATE])
+  }
+  assert(reply.finished)
+  assert_eq(reply.alert, none)
+  assert_eq(list.map(reply.messages, (m) => m.kind), [tls.SERVER_HELLO, tls.CERTIFICATE])
+  assert_eq(tls.find_message(reply, tls.SERVER_HELLO), some(first))
+  assert_eq(tls.find_message(reply, tls.CERTIFICATE), some(second))
+}
+
+test "reading stops at the first wanted message" {
+  let wire = record(22, handshake(tls.SERVER_HELLO, bytes.zeros(40)) + handshake(tls.CERTIFICATE, bytes.zeros(10)) + handshake(12, bytes.zeros(10)))
+  let reply = tls.feed(tls.empty_reply(), wire, [tls.CERTIFICATE])
+  assert(reply.finished)
+  assert_eq(list.map(reply.messages, (m) => m.kind), [tls.SERVER_HELLO, tls.CERTIFICATE])
+}
+
+test "half a record is not a reply yet" {
+  let wire = record(22, handshake(tls.SERVER_HELLO, bytes.zeros(40)))
+  let reply = tls.feed(tls.empty_reply(), bytes.take(wire, 20), [tls.SERVER_HELLO])
+  assert(not reply.finished)
+  assert_eq(reply.messages, [])
+  assert(tls.feed(reply, bytes.drop(wire, 20), [tls.SERVER_HELLO]).finished)
+}
+
+test "an alert ends the reply and keeps its description" {
+  let reply = tls.feed(tls.empty_reply(), record(21, bytes.from_list([2, 40])), [tls.SERVER_HELLO])
+  assert(reply.finished)
+  assert_eq(reply.alert, some(40))
+  assert_eq(tls.group_answer(reply), tls.Refused(40))
+  assert_eq(tls.chain_of(reply), [])
+}
+
+test "an alert cut short is still an alert" {
+  let reply = tls.feed(tls.empty_reply(), record(21, bytes.from_list([2])), [tls.SERVER_HELLO])
+  assert(reply.finished)
+  assert_eq(reply.alert, some(-1))
+}
+
+test "a record that is neither handshake nor alert ends the reply" {
+  let reply = tls.feed(tls.empty_reply(), record(23, bytes.zeros(8)) + record(22, handshake(tls.SERVER_HELLO, bytes.zeros(40))), [tls.SERVER_HELLO])
+  assert(reply.finished)
+  assert_eq(reply.messages, [])
+  assert_eq(tls.group_answer(reply), tls.Silent)
+}
+
+test "a HelloRetryRequest names the group the server wants" {
+  let reply = tls.feed(tls.empty_reply(), record(22, handshake(tls.SERVER_HELLO, retry_for(tls.X25519MLKEM768))), [tls.SERVER_HELLO])
+  assert_eq(tls.group_answer(reply), tls.Retry(0x11EC))
+  let classical = tls.feed(tls.empty_reply(), record(22, handshake(tls.SERVER_HELLO, retry_for(0x001D))), [tls.SERVER_HELLO])
+  assert_eq(tls.group_answer(classical), tls.Retry(0x001D))
+}
+
+test "a ServerHello with another random is not a retry" {
+  let share = tls.u16(0x001D) + tls.vec(2, bytes.zeros(32))
+  let body = server_hello(fixed_random(), tls.ext(43, tls.u16(0x0304)) + tls.ext(51, share))
+  let hello = tls.parse_server_hello(body)!
+  assert_eq(hello.random, fixed_random())
+  assert_eq(hello.suite, 0x1301)
+  assert(not tls.is_retry(hello))
+  assert_eq(tls.extension(hello, 43), some(tls.u16(0x0304)))
+  let reply = tls.feed(tls.empty_reply(), record(22, handshake(tls.SERVER_HELLO, body)), [tls.SERVER_HELLO])
+  assert_eq(tls.group_answer(reply), tls.Hello(some(0x001D)))
+}
+
+test "a ServerHello without extensions has no group" {
+  let body = bytes.from_list([3, 3]) + fixed_random() + tls.vec(1, fixed_session()) + tls.u16(0xC02F) + bytes.from_list([0])
+  let hello = tls.parse_server_hello(body)!
+  assert_eq(hello.suite, 0xC02F)
+  assert_eq(hello.extensions, [])
+  let reply = tls.feed(tls.empty_reply(), record(22, handshake(tls.SERVER_HELLO, body)), [tls.SERVER_HELLO])
+  assert_eq(tls.group_answer(reply), tls.Hello(none))
+}
+
+test "a ServerHello cut short is an error, not a crash" {
+  let body = retry_for(tls.X25519MLKEM768)
+  assert(result.is_err(tls.parse_server_hello(bytes.take(body, 10))))
+  assert(result.is_err(tls.parse_server_hello(bytes.take(body, 35))))
+  assert(result.is_err(tls.parse_server_hello(bytes.new())))
+  // a session id length that points past the end
+  let lying = bytes.from_list([3, 3]) + fixed_random() + bytes.from_list([200, 1, 2, 3])
+  assert(result.is_err(tls.parse_server_hello(lying)))
+  // extensions that claim more bytes than there are: what is there is read
+  let cut = bytes.drop_end(body, 1)
+  assert(result.is_ok(tls.parse_server_hello(cut)))
+  let reply = tls.feed(tls.empty_reply(), record(22, handshake(tls.SERVER_HELLO, bytes.take(body, 20))), [tls.SERVER_HELLO])
+  assert_eq(tls.group_answer(reply), tls.Silent)
+}
+
+test "nothing read is no answer" {
+  assert_eq(tls.group_answer(tls.empty_reply()), tls.Silent)
+  assert_eq(tls.chain_of(tls.empty_reply()), [])
+}
+
+test "a Certificate message gives its certificates, leaf first" {
+  let a = bytes.from_list(list.range(0, 90))
+  let b = bytes.from_list(list.range(100, 130))
+  let body = certificate_message([a, b])
+  assert_eq(tls.certificates(body), [a, b])
+  let reply = tls.feed(tls.empty_reply(), record(22, handshake(tls.SERVER_HELLO, bytes.zeros(40)) + handshake(tls.CERTIFICATE, body)), [tls.CERTIFICATE])
+  assert_eq(tls.chain_of(reply), [a, b])
+}
+
+test "a Certificate message cut short gives the whole certificates only" {
+  let a = bytes.from_list(list.range(0, 90))
+  let b = bytes.from_list(list.range(100, 130))
+  let body = certificate_message([a, b])
+  assert_eq(tls.certificates(bytes.drop_end(body, 5)), [a])
+  assert_eq(tls.certificates(bytes.take(body, 2)), [])
+  assert_eq(tls.certificates(bytes.new()), [])
+  // a total that claims more than the message holds
+  assert_eq(tls.certificates(bytes.from_list([0, 255, 255]) + tls.vec(3, a)), [a])
+}
+
+test "groups have the names the page shows" {
+  assert_eq(tls.group_name(0x11EC), some("X25519MLKEM768"))
+  assert_eq(tls.group_name(0x001D), some("X25519"))
+  assert_eq(tls.group_name(0x0017), some("P-256"))
+  assert_eq(tls.group_name(0x0018), some("P-384"))
+  assert_eq(tls.group_name(0x0100), none)
+}

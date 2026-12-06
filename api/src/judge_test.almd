@@ -1,0 +1,244 @@
+// Tests for judge.almd: the verdicts and the JSON, on the real chain in
+// sample_chain.almd and on made-up certificates for the cases it lacks.
+import self.judge
+import self.sample_chain
+import self.tls
+import self.x509
+
+let PQ = judge.Kex { name: "X25519MLKEM768", pq: true }
+
+fn ec(curve: String) -> x509.Key = x509.Key { kind: "EC", curve: curve, bits: x509.curve_bits(curve) }
+
+fn rsa(bits: Int) -> x509.Key = x509.Key { kind: "RSA", curve: "", bits: bits }
+
+fn named(cn: String) -> x509.Name = x509.Name { cn: cn, o: "", raw: bytes.from_string(cn) }
+
+// A certificate for `subject` issued by `issuer`, carrying `key`, signed with `algorithm`.
+fn cert(subject: String, issuer: String, key: x509.Key, algorithm: String, signature_size: Int) -> x509.Certificate = x509.Certificate {
+  subject: named(subject),
+  issuer: named(issuer),
+  not_after: "2030-01-01T00:00:00Z",
+  key: key,
+  signature_algorithm: algorithm,
+  signature_size: signature_size,
+  self_signed: subject == issuer,
+}
+
+fn sample() -> List[x509.Certificate] = judge.read_chain(sample_chain.chain()) ?? []
+
+fn found(ders: List[Bytes], problem: String, kex: judge.Kex?) -> judge.Findings = judge.Findings { ders: ders, problem: problem, kex: kex }
+
+fn text(v: Value, path: List[String]) -> String = match path {
+  [] => value.as_string(v) ?? "(not a string)",
+  [key, ..rest] => match value.get(v, key) {
+    some(inner) => text(inner, rest),
+    none => "(missing ${key})",
+  },
+}
+
+fn site_of(report: Value) -> Value = value.get(report, "site") ?? value.null()
+
+test "the sample chain is hit: its issuing authority has a P-256 key" {
+  let cas = judge.authorities(sample())
+  assert_eq(list.map(cas, (ca) => ca.name), ["Cloudflare TLS Issuing ECC CA 3", "SSL.com TLS Transit ECC CA R2", "SSL.com TLS ECC Root CA 2022", "AAA Certificate Services"])
+  assert_eq(list.map(cas, (ca) => judge.key_label(ca.key)), ["P-256", "P-384", "P-384", "RSA"])
+  assert_eq(list.map(cas, (ca) => ca.inferred), [false, false, false, true])
+  assert_eq(judge.ca_verdict(cas), "hit")
+}
+
+test "the authority above the top of the chain is inferred from the signature" {
+  let top = list.last(sample()) |> option.to_result("no chain")!
+  assert_eq(judge.issuer_key(top), some(rsa(0)))
+  // an ECDSA signature gives the curve by its size, whatever hash is named
+  assert_eq(judge.issuer_key(cert("a", "b", ec("P-256"), "ecdsa-with-SHA384", 32)), some(ec("P-256")))
+  assert_eq(judge.issuer_key(cert("a", "b", ec("P-256"), "ecdsa-with-SHA256", 33)), some(ec("P-384")))
+  assert_eq(judge.issuer_key(cert("a", "b", ec("P-256"), "ecdsa-with-SHA256", 48)), some(ec("P-384")))
+  assert_eq(judge.issuer_key(cert("a", "b", ec("P-256"), "ecdsa-with-SHA256", 66)), some(ec("P-521")))
+  // with no size, the hash is the hint
+  assert_eq(judge.issuer_key(cert("a", "b", ec("P-256"), "ecdsa-with-SHA384", 0)), some(ec("P-384")))
+  assert_eq(judge.issuer_key(cert("a", "b", ec("P-256"), "RSASSA-PSS", 0)), some(rsa(0)))
+  assert_eq(judge.issuer_key(cert("a", "b", ec("P-256"), "ML-DSA-65", 0)), some(x509.Key { kind: "ML-DSA-65", curve: "", bits: 0 }))
+  assert_eq(judge.issuer_key(cert("a", "b", ec("P-256"), "1.2.3.4", 0)), none)
+}
+
+test "the report for the sample chain is the one the page expects" {
+  let report = judge.report("example.com", "2026-12-06T03:00:00Z", found(sample_chain.chain(), "", some(PQ)))
+  assert_eq(value.get_int(report, "status"), some(200))
+  assert_eq(text(report, ["host"]), "example.com")
+  assert_eq(text(report, ["checked_at"]), "2026-12-06T03:00:00Z")
+  assert_eq(text(report, ["tool"]), "pqc-litmus probe")
+  let site = site_of(report)
+  assert_eq(text(site, ["host"]), "example.com")
+  assert_eq(value.get_int(site, "port"), some(443))
+  assert_eq(text(site, ["error"]), "")
+  assert_eq(value.get(site, "issuer"), some(value.object([("name", value.string("Cloudflare TLS Issuing ECC CA 3")), ("key", value.string("P-256")), ("inferred", value.bool(false))])))
+  assert_eq(value.get(site, "leaf"), some(value.object([("name", value.string("example.com")), ("key", value.string("P-256")), ("not_after", value.string("2027-02-22T23:53:08Z"))])))
+  assert_eq(value.get(site, "kex"), some(value.object([("name", value.string("X25519MLKEM768")), ("pq", value.bool(true))])))
+  assert_eq(value.get(site, "p256_cas"), some(value.array([value.string("Cloudflare TLS Issuing ECC CA 3")])))
+  assert_eq(value.get(site, "verdict"), some(value.object([("ca", value.string("hit")), ("leaf", value.string("advise")), ("kex", value.string("ok"))])))
+  let chain = value.get_array(site, "chain") ?? []
+  assert_eq(list.map(chain, (entry) => text(entry, ["role"])), ["leaf", "ca", "ca", "ca"])
+  assert_eq(list.map(chain, (entry) => text(entry, ["key"])), ["P-256", "P-256", "P-384", "P-384"])
+  assert_eq(list.first(chain), some(value.object([
+    ("role", value.string("leaf")),
+    ("name", value.string("example.com")),
+    ("key", value.string("P-256")),
+    ("sig_alg", value.string("ecdsa-with-SHA256")),
+    ("not_after", value.string("2027-02-22T23:53:08Z")),
+  ])))
+}
+
+test "the pem field is the certificates as they were sent, 64 characters a line" {
+  let blocks = judge.pem(sample_chain.chain())
+  let lines = string.lines(blocks)
+  assert_eq(list.count(lines, (line) => line == "-----BEGIN CERTIFICATE-----"), 4)
+  assert_eq(list.count(lines, (line) => line == "-----END CERTIFICATE-----"), 4)
+  assert(list.all(lines, (line) => string.len(line) <= 64))
+  assert(string.ends_with(blocks, "-----END CERTIFICATE-----\n"))
+  // the first block, joined back up, is the leaf's base64
+  let first = lines |> list.drop(1) |> list.take_while((line) => line != "-----END CERTIFICATE-----")
+  assert_eq(list.join(first, ""), sample_chain.base64_of(sample_chain.LEAF))
+  assert_eq(text(judge.report("example.com", "t", found(sample_chain.chain(), "", none)), ["pem"]), blocks)
+}
+
+test "a chain of RSA and P-384 authorities is clear" {
+  let chain = [cert("site", "ca", rsa(2048), "sha256WithRSAEncryption", 0), cert("ca", "root", rsa(2048), "sha384WithRSAEncryption", 0)]
+  let cas = judge.authorities(chain)
+  assert_eq(list.map(cas, (ca) => judge.key_label(ca.key)), ["RSA 2048 ビット", "RSA"])
+  assert_eq(judge.ca_verdict(cas), "clear")
+  assert_eq(judge.ca_verdict(judge.authorities([cert("site", "ca", ec("P-256"), "ecdsa-with-SHA384", 48), cert("ca", "root", ec("P-384"), "ecdsa-with-SHA384", 48)])), "clear")
+}
+
+test "a P-256 authority anywhere in the chain is a hit" {
+  // as a certificate that was sent
+  assert_eq(judge.ca_verdict(judge.authorities([cert("site", "ca", rsa(2048), "sha256WithRSAEncryption", 0), cert("ca", "mid", rsa(2048), "sha256WithRSAEncryption", 0), cert("mid", "root", ec("P-256"), "sha256WithRSAEncryption", 0)])), "hit")
+  // as the issuer that was not sent, seen only by its signature
+  let alone = judge.authorities([cert("site", "ca", rsa(2048), "ecdsa-with-SHA256", 32)])
+  assert_eq(list.map(alone, (ca) => (ca.name, judge.key_label(ca.key), ca.inferred)), [("ca", "P-256", true)])
+  assert_eq(judge.ca_verdict(alone), "hit")
+}
+
+test "when no authority's key can be told, the verdict is unknown" {
+  // a self-signed certificate alone has no authority above it
+  assert_eq(judge.authorities([cert("site", "site", ec("P-256"), "ecdsa-with-SHA256", 32)]), [])
+  assert_eq(judge.ca_verdict([]), "unknown")
+  // an elliptic curve key whose curve is not stated
+  assert_eq(judge.ca_verdict(judge.authorities([cert("site", "ca", rsa(2048), "sha256WithRSAEncryption", 0), cert("ca", "ca", ec(""), "sha256WithRSAEncryption", 0)])), "unknown")
+  // an ECDSA signature of unknown size and hash
+  assert_eq(judge.ca_verdict(judge.authorities([cert("site", "ca", rsa(2048), "ecdsa-with-SHA3", 0)])), "unknown")
+}
+
+test "a root that signed itself adds no authority above it" {
+  let cas = judge.authorities([cert("site", "root", rsa(2048), "sha256WithRSAEncryption", 0), cert("root", "root", rsa(4096), "sha256WithRSAEncryption", 0)])
+  assert_eq(list.map(cas, (ca) => (ca.name, ca.inferred)), [("root", false)])
+}
+
+test "the leaf's own key is advised on when it is P-256" {
+  assert_eq(judge.leaf_verdict(cert("site", "ca", ec("P-256"), "ecdsa-with-SHA256", 32)), "advise")
+  assert_eq(judge.leaf_verdict(cert("site", "ca", ec("P-384"), "ecdsa-with-SHA256", 32)), "clear")
+  assert_eq(judge.leaf_verdict(cert("site", "ca", rsa(2048), "ecdsa-with-SHA256", 32)), "clear")
+}
+
+test "keys are labelled the way the page shows them" {
+  assert_eq(judge.key_label(ec("P-256")), "P-256")
+  assert_eq(judge.key_label(ec("P-384")), "P-384")
+  assert_eq(judge.key_label(ec("P-521")), "P-521")
+  assert_eq(judge.key_label(ec("")), "楕円曲線（種類はわからない）")
+  assert_eq(judge.key_label(ec("1.3.36.3.3.2.8.1.1.7")), "1.3.36.3.3.2.8.1.1.7")
+  assert_eq(judge.key_label(rsa(2048)), "RSA 2048 ビット")
+  assert_eq(judge.key_label(rsa(4096)), "RSA 4096 ビット")
+  assert_eq(judge.key_label(rsa(0)), "RSA")
+  assert_eq(judge.key_label(x509.Key { kind: "Ed25519", curve: "", bits: 0 }), "Ed25519")
+  assert_eq(judge.key_label(x509.Key { kind: "ML-DSA-65", curve: "", bits: 0 }), "ML-DSA-65")
+  assert_eq(judge.key_label(x509.Key { kind: "", curve: "", bits: 0 }), "わからない")
+}
+
+test "a certificate with no common name is shown by its organization" {
+  assert_eq(judge.display_name(x509.Name { cn: "", o: "Example Org", raw: bytes.new() }), "Example Org")
+  assert_eq(judge.display_name(x509.Name { cn: "", o: "", raw: bytes.new() }), "（名前なし）")
+}
+
+test "a retry naming X25519MLKEM768 is post-quantum key exchange" {
+  assert_eq(judge.kex_of(tls.Retry(0x11EC), tls.Unasked), some(PQ))
+  assert_eq(judge.kex_of(tls.Retry(0x11EC), tls.Retry(0x001D)), some(PQ))
+  assert_eq(judge.kex_verdict(some(PQ)), "ok")
+}
+
+test "a hello that never reached the server is not a server without the group" {
+  assert_eq(judge.kex_of(tls.Unasked, tls.Retry(0x001D)), none)
+  assert_eq(judge.kex_of(tls.Unasked, tls.Unasked), none)
+  // one that was sent and met with silence is: the classical answer stands
+  assert_eq(judge.kex_of(tls.Silent, tls.Retry(0x001D)), some(judge.Kex { name: "X25519", pq: false }))
+}
+
+test "without it, the classical answer is what the server uses" {
+  assert_eq(judge.kex_of(tls.Refused(40), tls.Retry(0x001D)), some(judge.Kex { name: "X25519", pq: false }))
+  assert_eq(judge.kex_of(tls.Refused(40), tls.Retry(0x0017)), some(judge.Kex { name: "P-256", pq: false }))
+  assert_eq(judge.kex_of(tls.Silent, tls.Retry(0x0018)), some(judge.Kex { name: "P-384", pq: false }))
+  assert_eq(judge.kex_of(tls.Refused(40), tls.Hello(some(0x001D))), some(judge.Kex { name: "X25519", pq: false }))
+  // a retry for some other group is not support for X25519MLKEM768
+  assert_eq(judge.kex_of(tls.Retry(0x001D), tls.Retry(0x001D)), some(judge.Kex { name: "X25519", pq: false }))
+  assert_eq(judge.kex_verdict(some(judge.Kex { name: "X25519", pq: false })), "advise")
+}
+
+test "when neither probe is answered, the key exchange is unknown" {
+  assert_eq(judge.kex_of(tls.Refused(40), tls.Refused(40)), none)
+  assert_eq(judge.kex_of(tls.Silent, tls.Silent), none)
+  assert_eq(judge.kex_of(tls.Refused(70), tls.Hello(none)), none)
+  // a group that was never offered is not an answer
+  assert_eq(judge.kex_of(tls.Silent, tls.Retry(0x0100)), none)
+  assert_eq(judge.kex_of(tls.Silent, tls.Retry(0x11EC)), none)
+  assert_eq(judge.kex_of(tls.Refused(40), tls.Unasked), none)
+  assert_eq(judge.kex_verdict(none), "unknown")
+}
+
+test "a site that sent no certificate is a 502 that still tells the key exchange" {
+  let report = judge.report("tls13.example", "2026-12-06T03:00:00Z", found([], judge.NO_CERTIFICATE, some(PQ)))
+  assert_eq(value.get_int(report, "status"), some(502))
+  assert_eq(text(report, ["host"]), "tls13.example")
+  assert_eq(text(report, ["pem"]), "")
+  let site = site_of(report)
+  assert_eq(text(site, ["error"]), "証明書を受け取れませんでした（TLS 1.2 に対応していないサーバーです）")
+  assert_eq(value.get(site, "issuer"), some(value.null()))
+  assert_eq(value.get(site, "leaf"), some(value.null()))
+  assert_eq(value.get(site, "chain"), some(value.array([])))
+  assert_eq(value.get(site, "p256_cas"), some(value.array([])))
+  assert_eq(value.get(site, "kex"), some(value.object([("name", value.string("X25519MLKEM768")), ("pq", value.bool(true))])))
+  assert_eq(value.get(site, "verdict"), some(value.object([("ca", value.string("unknown")), ("leaf", value.string("unknown")), ("kex", value.string("ok"))])))
+}
+
+test "a site that was not reached is a 502 with every verdict unknown" {
+  let report = judge.report("down.example", "2026-12-06T03:00:00Z", found([], judge.NOT_REACHED, none))
+  assert_eq(value.get_int(report, "status"), some(502))
+  let site = site_of(report)
+  assert_eq(text(site, ["error"]), "つながりませんでした")
+  assert_eq(value.get(site, "kex"), some(value.null()))
+  assert_eq(value.get(site, "verdict"), some(value.object([("ca", value.string("unknown")), ("leaf", value.string("unknown")), ("kex", value.string("unknown"))])))
+  // no reason given is the same as not reached
+  assert_eq(text(site_of(judge.report("down.example", "t", found([], "", none))), ["error"]), "つながりませんでした")
+}
+
+test "a chain with a certificate that cannot be read is a 502, not a guess" {
+  let chain = sample_chain.chain()
+  let damaged = list.take(chain, 1) + [bytes.take(list.get(chain, 1) ?? bytes.new(), 100)] + list.drop(chain, 2)
+  assert_eq(judge.read_chain(damaged), err(judge.UNREADABLE_CERTIFICATE))
+  let report = judge.report("example.com", "t", found(damaged, "", some(PQ)))
+  assert_eq(value.get_int(report, "status"), some(502))
+  assert_eq(text(site_of(report), ["error"]), "証明書を読み取れませんでした")
+  assert_eq(text(report, ["pem"]), "")
+  assert_eq(text(site_of(judge.report("example.com", "t", found([bytes.from_string("not a certificate")], "", none))), ["error"]), "証明書を読み取れませんでした")
+}
+
+test "a refusal is a 400 with only the reason" {
+  assert_eq(judge.refusal("アドレスとして読めませんでした"), value.object([("status", value.int(400)), ("error", value.string("アドレスとして読めませんでした"))]))
+}
+
+test "the Certificate message of a reply goes through to the same report" {
+  let body = tls.vec(3, sample_chain.chain() |> list.fold(bytes.new(), (acc, der) => acc + tls.vec(3, der)))
+  let wire = bytes.from_list([22, 3, 3]) + tls.vec(2, bytes.from_list([tls.CERTIFICATE]) + tls.vec(3, body))
+  let reply = tls.feed(tls.empty_reply(), wire, [tls.CERTIFICATE])
+  let report = judge.report("example.com", "t", found(tls.chain_of(reply), "", none))
+  assert_eq(value.get_int(report, "status"), some(200))
+  assert_eq(text(site_of(report), ["issuer", "name"]), "Cloudflare TLS Issuing ECC CA 3")
+  assert_eq(text(site_of(report), ["verdict", "kex"]), "unknown")
+}

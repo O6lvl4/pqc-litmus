@@ -1,0 +1,5 @@
+[package]
+name = "pqc_litmus_probe"
+version = "0.1.0"
+almide = "0.70.0"
+description = "Reads a site's certificate chain and key exchange support with hand-built TLS ClientHello messages"

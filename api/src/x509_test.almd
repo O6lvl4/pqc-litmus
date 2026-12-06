@@ -1,0 +1,167 @@
+// Tests for x509.almd, on the real chain in sample_chain.almd and on
+// damaged copies of it.
+import self.sample_chain
+import self.x509
+
+fn parsed(index: Int) -> x509.Certificate! = x509.parse(list.get(sample_chain.chain(), index) ?? bytes.new())
+
+test "the sample decodes to four certificates" {
+  let chain = sample_chain.chain()
+  assert_eq(list.len(chain), 4)
+  assert_eq(list.map(chain, (der) => bytes.len(der)), [1004, 742, 824, 1090])
+}
+
+test "the leaf names the site, its issuer, its key and its last day" {
+  let leaf = parsed(0)!
+  assert_eq(leaf.subject.cn, "example.com")
+  assert_eq(leaf.subject.o, "")
+  assert_eq(leaf.issuer.cn, "Cloudflare TLS Issuing ECC CA 3")
+  assert_eq(leaf.issuer.o, "SSL Corporation")
+  assert_eq(leaf.key, x509.Key { kind: "EC", curve: "P-256", bits: 256 })
+  assert_eq(leaf.signature_algorithm, "ecdsa-with-SHA256")
+  assert_eq(leaf.not_after, "2027-02-22T23:53:08Z")
+  assert(not leaf.self_signed)
+}
+
+test "the keys up the chain are P-256, P-256, P-384, P-384" {
+  let curves = [parsed(0)!, parsed(1)!, parsed(2)!, parsed(3)!] |> list.map((c) => c.key.curve)
+  assert_eq(curves, ["P-256", "P-256", "P-384", "P-384"])
+}
+
+test "each certificate's issuer is the next one's subject" {
+  let certs = [parsed(0)!, parsed(1)!, parsed(2)!, parsed(3)!]
+  assert_eq(list.map(certs, (c) => c.subject.cn), ["example.com", "Cloudflare TLS Issuing ECC CA 3", "SSL.com TLS Transit ECC CA R2", "SSL.com TLS ECC Root CA 2022"])
+  assert_eq(parsed(0)!.issuer.raw, parsed(1)!.subject.raw)
+  assert_eq(parsed(1)!.issuer.raw, parsed(2)!.subject.raw)
+  assert_eq(parsed(2)!.issuer.raw, parsed(3)!.subject.raw)
+  assert_eq(parsed(3)!.issuer.cn, "AAA Certificate Services")
+  assert_eq(parsed(3)!.issuer.o, "Comodo CA Limited")
+  assert(list.all(certs, (c) => not c.self_signed))
+}
+
+test "signature algorithms and expiry dates are read from every certificate" {
+  let certs = [parsed(0)!, parsed(1)!, parsed(2)!, parsed(3)!]
+  assert_eq(list.map(certs, (c) => c.signature_algorithm), ["ecdsa-with-SHA256", "ecdsa-with-SHA384", "ecdsa-with-SHA384", "sha256WithRSAEncryption"])
+  assert_eq(list.map(certs, (c) => c.not_after), ["2027-02-22T23:53:08Z", "2035-05-27T19:49:44Z", "2037-10-17T17:02:22Z", "2028-12-31T23:59:59Z"])
+}
+
+test "an ECDSA signature's size tells the size of the key that made it" {
+  // the leaf is signed by a P-256 key, the next two by P-384 keys
+  assert(parsed(0)!.signature_size > 24 and parsed(0)!.signature_size <= 32)
+  assert(parsed(1)!.signature_size > 32 and parsed(1)!.signature_size <= 48)
+  assert(parsed(2)!.signature_size > 32 and parsed(2)!.signature_size <= 48)
+  // an RSA signature is not measured
+  assert_eq(parsed(3)!.signature_size, 0)
+}
+
+test "a certificate cut anywhere is an error, never a crash" {
+  let der = list.get(sample_chain.chain(), 0) ?? bytes.new()
+  for size in list.range(0, bytes.len(der)) {
+    assert(result.is_err(x509.parse(bytes.take(der, size))))
+  }
+}
+
+test "a certificate with any one byte changed is read or refused, never a crash" {
+  let der = list.get(sample_chain.chain(), 3) ?? bytes.new()
+  var read = 0
+  for pos in list.range(0, bytes.len(der)) {
+    let damaged = bytes.set(der, pos, 255 - (bytes.get_u8(der, pos) ?? 0))
+    read = read + (if result.is_ok(x509.parse(damaged)) then 1 else 0)
+  }
+  // most of a certificate is content, so most changes still parse
+  assert(read > 0)
+}
+
+test "data that is not a certificate is refused" {
+  assert_eq(x509.parse(bytes.new()), err(x509.CUT_SHORT))
+  assert_eq(x509.parse(bytes.from_list([0x04, 0x02, 1, 2])), err(x509.NOT_A_CERTIFICATE))
+  assert_eq(x509.parse(bytes.from_list([0x30, 0x03, 0x02, 0x01, 0x01])), err(x509.NOT_A_CERTIFICATE))
+  assert_eq(x509.parse(bytes.from_string("-----BEGIN CERTIFICATE-----")), err(x509.CUT_SHORT))
+}
+
+test "lengths are read in the short and the long form, and checked against the data" {
+  assert_eq(x509.tlv(bytes.from_list([0x04, 0x02, 9, 9]), 0), ok(x509.Node { tag: 4, pos: 0, start: 2, stop: 4 }))
+  let long = bytes.from_list([0x04, 0x82, 0x01, 0x00]) + bytes.zeros(256)
+  assert_eq(x509.tlv(long, 0), ok(x509.Node { tag: 4, pos: 0, start: 4, stop: 260 }))
+  assert_eq(x509.tlv(bytes.drop_end(long, 1), 0), err(x509.CUT_SHORT))
+  assert_eq(x509.tlv(bytes.from_list([0x04]), 0), err(x509.CUT_SHORT))
+  assert_eq(x509.tlv(bytes.from_list([0x04, 0x80]), 0), err(x509.UNREADABLE))
+  assert_eq(x509.tlv(bytes.from_list([0x04, 0x85, 1, 1, 1, 1, 1]), 0), err(x509.UNREADABLE))
+  assert_eq(x509.tlv(bytes.from_list([0x04, 0x82, 0x01]), 0), err(x509.CUT_SHORT))
+  assert_eq(x509.tlv(bytes.from_list([0x04, 0x00]), 5), err(x509.CUT_SHORT))
+  assert_eq(x509.tlv(bytes.from_list([0x04, 0x00]), -1), err(x509.CUT_SHORT))
+}
+
+test "a child that runs past its parent is refused" {
+  // SEQUENCE of 3 bytes holding an OCTET STRING that claims 4
+  let buf = bytes.from_list([0x30, 0x03, 0x04, 0x04, 1, 2, 3, 4])
+  let outer = x509.tlv(buf, 0)!
+  assert_eq(x509.children(buf, outer), err(x509.CUT_SHORT))
+}
+
+test "object identifiers are read in dotted form" {
+  let read = (content: List[Int]) => {
+    let buf = bytes.from_list([0x06, list.len(content)] + content)
+    x509.read_oid(buf, x509.Node { tag: 6, pos: 0, start: 2, stop: 2 + list.len(content) })
+  }
+  assert_eq(read([0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07]), "1.2.840.10045.3.1.7")
+  assert_eq(read([0x2b, 0x81, 0x04, 0x00, 0x22]), "1.3.132.0.34")
+  assert_eq(read([0x55, 0x04, 0x03]), "2.5.4.3")
+  assert_eq(read([0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x12]), "2.16.840.1.101.3.4.3.18")
+  assert_eq(read([]), "")
+}
+
+test "both time forms give the same shape, and nonsense gives nothing" {
+  let read = (tag: Int, text: String) => {
+    let raw = bytes.from_string(text)
+    x509.read_time(bytes.from_list([tag, bytes.len(raw)]) + raw, x509.Node { tag: tag, pos: 0, start: 2, stop: 2 + bytes.len(raw) })
+  }
+  assert_eq(read(0x17, "270222235308Z"), "2027-02-22T23:53:08Z")
+  assert_eq(read(0x17, "9912312359Z"), "1999-12-31T23:59:00Z")
+  assert_eq(read(0x17, "491231235959Z"), "2049-12-31T23:59:59Z")
+  assert_eq(read(0x17, "500101000000Z"), "1950-01-01T00:00:00Z")
+  assert_eq(read(0x18, "20500101000000Z"), "2050-01-01T00:00:00Z")
+  assert_eq(read(0x18, "205001010000"), "2050-01-01T00:00:00Z")
+  assert_eq(read(0x17, "270222235308"), "")
+  assert_eq(read(0x17, "2702222353Z8Z"), "")
+  assert_eq(read(0x17, "271322235308Z"), "")
+  assert_eq(read(0x17, ""), "")
+  assert_eq(read(0x18, "tomorrow"), "")
+  assert_eq(read(0x0c, "270222235308Z"), "")
+}
+
+test "strings are read as UTF-8, UTF-16 or Latin-1" {
+  let read = (tag: Int, content: List[Int]) => x509.read_string(bytes.from_list([tag, list.len(content)] + content), x509.Node { tag: tag, pos: 0, start: 2, stop: 2 + list.len(content) })
+  assert_eq(read(0x0c, [0xe6, 0x97, 0xa5, 0xe6, 0x9c, 0xac]), "日本")
+  assert_eq(read(0x1e, [0x65, 0xe5, 0x67, 0x2c]), "日本")
+  assert_eq(read(0x14, [0x63, 0x61, 0x66, 0xe9]), "café")
+  assert_eq(read(0x13, []), "")
+}
+
+test "an RSA key's size is its modulus's" {
+  // SubjectPublicKeyInfo { { rsaEncryption, NULL }, BIT STRING { SEQUENCE { INTEGER (2048 bits), INTEGER 65537 } } }
+  let modulus = bytes.from_list([0x02, 0x82, 0x01, 0x01, 0x00, 0xc3]) + bytes.zeros(255)
+  let exponent = bytes.from_list([0x02, 0x03, 0x01, 0x00, 0x01])
+  let rsa_key = bytes.from_list([0x30, 0x82, 0x01, 0x0a]) + modulus + exponent
+  let bit_string = bytes.from_list([0x03, 0x82, 0x01, 0x0f, 0x00]) + rsa_key
+  let algorithm = bytes.from_list([0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00])
+  let spki = bytes.from_list([0x30, 0x82, 0x01, 0x22]) + algorithm + bit_string
+  let node = x509.tlv(spki, 0)!
+  assert_eq(x509.read_key(spki, node), ok(x509.Key { kind: "RSA", curve: "", bits: 2048 }))
+  // the kind is still known when the key itself is cut away
+  let bare = bytes.from_list([0x30, 0x0f]) + algorithm
+  assert_eq(x509.read_key(bare, x509.tlv(bare, 0)!), ok(x509.Key { kind: "RSA", curve: "", bits: 0 }))
+}
+
+test "other key kinds keep their name, and unknown ones their number" {
+  let key_of = (oid: List[Int]) => {
+    let algorithm = bytes.from_list([0x30, 2 + list.len(oid), 0x06, list.len(oid)] + oid)
+    let spki = bytes.from_list([0x30, bytes.len(algorithm)]) + algorithm
+    x509.read_key(spki, x509.tlv(spki, 0) ?? x509.Node { tag: 0, pos: 0, start: 0, stop: 0 })
+  }
+  assert_eq(key_of([0x2b, 0x65, 0x70]), ok(x509.Key { kind: "Ed25519", curve: "", bits: 0 }))
+  assert_eq(key_of([0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x12]), ok(x509.Key { kind: "ML-DSA-65", curve: "", bits: 0 }))
+  assert_eq(key_of([0x2a, 0x03, 0x04]), ok(x509.Key { kind: "1.2.3.4", curve: "", bits: 0 }))
+  // an EC key that does not say its curve
+  assert_eq(key_of([0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01]), ok(x509.Key { kind: "EC", curve: "", bits: 0 }))
+}

@@ -1,0 +1,10 @@
+{
+  "description": "サイトURLを入力するだけで、証明書の認証局鍵と鍵交換方式を確認できます。Chromeの変更対象かを手早く把握し、必要な対応を検討できます。",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

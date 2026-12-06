@@ -1,0 +1,308 @@
+// Reads the few fields of an X.509 certificate this probe reports: who it
+// names, who issued it, until when it is valid, what kind of key it carries
+// and how it was signed. Nothing is verified. The input comes from whatever
+// server was asked, so every read is bounds-checked and a certificate that
+// cannot be read is an error value.
+
+let CUT_SHORT = "証明書のデータが途中で切れています"
+
+let UNREADABLE = "証明書のデータの形式が読めません"
+
+let NOT_A_CERTIFICATE = "証明書ではないデータです"
+
+// ---- DER (how a certificate is laid out) ----
+
+// One element: its tag, where it begins (`pos`), and where its content
+// begins (`start`) and ends (`stop`, exclusive).
+type Node = { tag: Int, pos: Int, start: Int, stop: Int }
+
+fn byte(buf: Bytes, pos: Int) -> Int = bytes.get_u8(buf, pos) ?? 0
+
+fn tlv(buf: Bytes, pos: Int) -> Node! = {
+  let total = bytes.len(buf)
+  guard pos >= 0 and pos + 2 <= total else err(CUT_SHORT)
+  let tag = byte(buf, pos)
+  let first = byte(buf, pos + 1)
+  // a length under 128 is the length itself; otherwise the low bits say how
+  // many bytes spell it
+  let width = if first < 128 then 0 else first - 128
+  guard first < 128 or (width >= 1 and width <= 4) else err(UNREADABLE)
+  guard pos + 2 + width <= total else err(CUT_SHORT)
+  let size = if first < 128 then first else bytes.fold(bytes.slice(buf, pos + 2, pos + 2 + width), 0, (acc, b) => acc * 256 + b)
+  let start = pos + 2 + width
+  guard start + size <= total else err(CUT_SHORT)
+  Node { tag: tag, pos: pos, start: start, stop: start + size }
+}
+
+// The elements inside node, in order. Each must end inside node.
+fn children(buf: Bytes, node: Node) -> List[Node]! = {
+  var out: List[Node] = []
+  var pos = node.start
+  while pos < node.stop {
+    let child = tlv(buf, pos)!
+    guard child.stop <= node.stop else err(CUT_SHORT)
+    out = out + [child]
+    pos = child.stop
+  }
+  out
+}
+
+fn at(nodes: List[Node], index: Int) -> Node! = list.get(nodes, index) |> option.to_result(NOT_A_CERTIFICATE)
+
+// An object identifier in dotted form, "" when it is empty.
+fn read_oid(buf: Bytes, node: Node) -> String = {
+  var parts: List[Int] = []
+  var part = 0
+  for i in node.start..<node.stop {
+    let b = byte(buf, i)
+    part = part * 128 + b % 128
+    if b < 128 then {
+      parts = parts + [part]
+      part = 0
+    } else ()
+  }
+  match parts {
+    [] => "",
+    [first, ..rest] => {
+      let arc = int.min(2, first / 40)
+      ([arc, first - arc * 40] + rest) |> list.map((n) => int.to_string(n)) |> list.join(".")
+    },
+  }
+}
+
+fn latin1(raw: Bytes) -> String = bytes.to_list(raw) |> list.filter_map((b) => string.from_codepoint(b)) |> list.join("")
+
+// The text of a string element. BMPString is UTF-16; the others are read as
+// UTF-8, and as Latin-1 when they are not valid UTF-8.
+fn read_string(buf: Bytes, node: Node) -> String = {
+  let raw = bytes.slice(buf, node.start, node.stop)
+  if node.tag == 0x1e then (string.from_utf16(bytes.get_u16_be_array(raw, 0, bytes.len(raw) / 2) ?? []) ?? latin1(raw))
+  else (bytes.to_string(raw) ?? latin1(raw))
+}
+
+// `count` ASCII digits starting at `from`, as a number.
+fn digits(raw: Bytes, from: Int, count: Int) -> Int? = {
+  let part = bytes.slice(raw, from, from + count)
+  if bytes.len(part) == count and bytes.all(part, (b) => b >= 48 and b <= 57) then some(bytes.fold(part, 0, (acc, b) => acc * 10 + b - 48))
+  else none
+}
+
+// Seconds are optional in both time forms: two more digits, or none.
+fn seconds_at(raw: Bytes, from: Int) -> Int = digits(raw, from, 2) ?? 0
+
+fn iso(year: Int, raw: Bytes, from: Int) -> String = {
+  let fields = [digits(raw, from, 2), digits(raw, from + 2, 2), digits(raw, from + 4, 2), digits(raw, from + 6, 2)]
+  match option.collect(fields) {
+    some([month, day, hour, minute]) => match datetime.from_parts(year, month, day, hour, minute, seconds_at(raw, from + 8)) {
+      ok(ts) => datetime.to_iso(ts),
+      err(_) => "",
+    },
+    _ => "",
+  }
+}
+
+// A time as YYYY-MM-DDTHH:MM:SSZ, "" when it cannot be read.
+// UTCTime (tag 0x17) is YYMMDDHHMM[SS]Z with years 50-99 in the 1900s;
+// GeneralizedTime (tag 0x18) is YYYYMMDDHHMM[SS].
+fn read_time(buf: Bytes, node: Node) -> String = {
+  let raw = bytes.slice(buf, node.start, node.stop)
+  let size = bytes.len(raw)
+  if node.tag == 0x17 then {
+    let well_formed = (size == 11 or size == 13) and bytes.get_u8(raw, size - 1) == some(90)
+    match digits(raw, 0, 2) {
+      some(yy) if well_formed and (size == 11 or option.is_some(digits(raw, 10, 2))) => iso(if yy < 50 then 2000 + yy else 1900 + yy, raw, 2),
+      _ => "",
+    }
+  } else if node.tag == 0x18 then {
+    match digits(raw, 0, 4) {
+      some(year) => iso(year, raw, 4),
+      none => "",
+    }
+  } else ""
+}
+
+// ---- names ----
+
+// The common name and organization of a distinguished name, and its bytes
+// (two names are the same name when their bytes are equal).
+type Name = { cn: String, o: String, raw: Bytes }
+
+fn read_name(buf: Bytes, node: Node) -> Name! = {
+  var cn = ""
+  var o = ""
+  for group in children(buf, node)! {
+    for pair in children(buf, group)! {
+      match children(buf, pair)! {
+        [kind, text, ..] => {
+          let id = read_oid(buf, kind)
+          if id == "2.5.4.3" then {
+            cn = read_string(buf, text)
+          } else if id == "2.5.4.10" then {
+            o = read_string(buf, text)
+          } else ()
+        },
+        _ => (),
+      }
+    }
+  }
+  Name { cn: cn, o: o, raw: bytes.slice(buf, node.pos, node.stop) }
+}
+
+// ---- keys ----
+
+// kind is EC, RSA, another algorithm's name (Ed25519, ML-DSA-65, ...) or,
+// for one this probe has no name for, its object identifier. curve is P-256,
+// P-384, P-521 or the curve's object identifier, and "" when not EC or not
+// stated. bits is the key size where it is known, else 0.
+type Key = { kind: String, curve: String, bits: Int }
+
+fn key_algorithm(oid: String) -> String = match oid {
+  "1.2.840.10045.2.1" => "EC",
+  "1.2.840.113549.1.1.1" => "RSA",
+  "1.2.840.113549.1.1.10" => "RSA",
+  "1.3.101.112" => "Ed25519",
+  "1.3.101.113" => "Ed448",
+  "2.16.840.1.101.3.4.3.17" => "ML-DSA-44",
+  "2.16.840.1.101.3.4.3.18" => "ML-DSA-65",
+  "2.16.840.1.101.3.4.3.19" => "ML-DSA-87",
+  _ => oid,
+}
+
+fn curve_name(oid: String) -> String = match oid {
+  "1.2.840.10045.3.1.7" => "P-256",
+  "1.3.132.0.34" => "P-384",
+  "1.3.132.0.35" => "P-521",
+  _ => oid,
+}
+
+fn curve_bits(curve: String) -> Int = match curve {
+  "P-256" => 256,
+  "P-384" => 384,
+  "P-521" => 521,
+  _ => 0,
+}
+
+fn signature_name(oid: String) -> String = match oid {
+  "1.2.840.10045.4.3.2" => "ecdsa-with-SHA256",
+  "1.2.840.10045.4.3.3" => "ecdsa-with-SHA384",
+  "1.2.840.10045.4.3.4" => "ecdsa-with-SHA512",
+  "1.2.840.113549.1.1.5" => "sha1WithRSAEncryption",
+  "1.2.840.113549.1.1.11" => "sha256WithRSAEncryption",
+  "1.2.840.113549.1.1.12" => "sha384WithRSAEncryption",
+  "1.2.840.113549.1.1.13" => "sha512WithRSAEncryption",
+  "1.2.840.113549.1.1.10" => "RSASSA-PSS",
+  "1.3.101.112" => "Ed25519",
+  "2.16.840.1.101.3.4.3.17" => "ML-DSA-44",
+  "2.16.840.1.101.3.4.3.18" => "ML-DSA-65",
+  "2.16.840.1.101.3.4.3.19" => "ML-DSA-87",
+  _ => oid,
+}
+
+// Where an INTEGER's value begins once its leading zero bytes are skipped
+// (the last byte always counts).
+fn significant(buf: Bytes, node: Node) -> Int = {
+  var pos = node.start
+  while pos < node.stop - 1 and byte(buf, pos) == 0 {
+    pos = pos + 1
+  }
+  pos
+}
+
+// How many bytes an INTEGER takes without its leading zeros.
+fn int_length(buf: Bytes, node: Node) -> Int = int.max(0, node.stop - significant(buf, node))
+
+// How many bits an INTEGER takes.
+fn int_bits(buf: Bytes, node: Node) -> Int = {
+  let pos = significant(buf, node)
+  if pos >= node.stop then 0 else {
+    var top = byte(buf, pos)
+    var bits = (node.stop - pos - 1) * 8
+    while top > 0 {
+      bits = bits + 1
+      top = top / 2
+    }
+    bits
+  }
+}
+
+// The element wrapped in a BIT STRING, which must end inside it. The first
+// content byte of a BIT STRING counts unused bits and is skipped.
+fn wrapped(buf: Bytes, bit_string: Node) -> Node! = {
+  let inner = tlv(buf, bit_string.start + 1)!
+  guard inner.stop <= bit_string.stop else err(CUT_SHORT)
+  inner
+}
+
+// An RSA public key is SEQUENCE { modulus, exponent }: the size is the modulus's.
+fn rsa_bits(buf: Bytes, public_key: Node) -> Int! = {
+  let fields = children(buf, wrapped(buf, public_key)!)!
+  int_bits(buf, at(fields, 0)!)
+}
+
+fn read_key(buf: Bytes, spki: Node) -> Key! = {
+  let parts = children(buf, spki)!
+  let algorithm = children(buf, at(parts, 0)!)!
+  let kind = key_algorithm(read_oid(buf, at(algorithm, 0)!))
+  if kind == "EC" then {
+    let curve = match list.get(algorithm, 1) {
+      some(parameter) if parameter.tag == 0x06 => curve_name(read_oid(buf, parameter)),
+      _ => "",
+    }
+    Key { kind: kind, curve: curve, bits: curve_bits(curve) }
+  } else if kind == "RSA" then {
+    // the kind is known even when the size cannot be read
+    let bits = match list.get(parts, 1) {
+      some(public_key) => (rsa_bits(buf, public_key) ?? 0),
+      none => 0,
+    }
+    Key { kind: kind, curve: "", bits: bits }
+  } else Key { kind: kind, curve: "", bits: 0 }
+}
+
+// An ECDSA signature is SEQUENCE { r, s }. The longer of the two, in bytes,
+// tells the size of the key that signed: up to 32 for P-256, 48 for P-384.
+// 0 when the signature is not laid out that way.
+fn ecdsa_signature_size(buf: Bytes, signature: Node) -> Int = {
+  let pair = wrapped(buf, signature) |> result.flat_map((inner) => if inner.tag == 0x30 then children(buf, inner) else err(UNREADABLE))
+  match pair {
+    ok([r, s]) => int.max(int_length(buf, r), int_length(buf, s)),
+    _ => 0,
+  }
+}
+
+// ---- certificates ----
+
+type Certificate = {
+  subject: Name,
+  issuer: Name,
+  not_after: String,
+  key: Key,
+  signature_algorithm: String,
+  signature_size: Int,
+  self_signed: Bool,
+}
+
+// Certificate ::= SEQUENCE { tbsCertificate, signatureAlgorithm, signature }
+// tbsCertificate ::= SEQUENCE { [0] version (optional), serial, signature,
+//   issuer, validity, subject, subjectPublicKeyInfo, ... }
+fn parse(der: Bytes) -> Certificate! = {
+  let whole = tlv(der, 0)!
+  guard whole.tag == 0x30 else err(NOT_A_CERTIFICATE)
+  let top = children(der, whole)!
+  guard list.len(top) >= 3 else err(NOT_A_CERTIFICATE)
+  let tbs = children(der, at(top, 0)!)!
+  let shift = if (list.first(tbs) |> option.map((n) => n.tag)) == some(0xa0) then 1 else 0
+  let validity = children(der, at(tbs, shift + 3)!)!
+  let subject = read_name(der, at(tbs, shift + 4)!)!
+  let issuer = read_name(der, at(tbs, shift + 2)!)!
+  let signed_with = signature_name(read_oid(der, at(children(der, at(top, 1)!)!, 0)!))
+  Certificate {
+    subject: subject,
+    issuer: issuer,
+    not_after: read_time(der, at(validity, 1)!),
+    key: read_key(der, at(tbs, shift + 5)!)!,
+    signature_algorithm: signed_with,
+    signature_size: if string.starts_with(signed_with, "ecdsa") then ecdsa_signature_size(der, at(top, 2)!) else 0,
+    self_signed: subject.raw == issuer.raw,
+  }
+}

@@ -1,0 +1,195 @@
+// Turns what was read from a site into the answer the page shows: whether a
+// certificate authority in the chain uses an ECDSA P-256 key (which Chrome
+// stops trusting on 2027-03-15), and whether the server can exchange keys
+// with X25519MLKEM768. The rules are those of docs/pqc.js (`analyze`) and of
+// skills/pqc-litmus/scripts/pqc_litmus.py (`judge_site`).
+import base64
+import self.tls
+import self.x509
+
+let TOOL = "pqc-litmus probe"
+
+let NOT_REACHED = "つながりませんでした"
+
+let NO_CERTIFICATE = "証明書を受け取れませんでした（TLS 1.2 に対応していないサーバーです）"
+
+let UNREADABLE_CERTIFICATE = "証明書を読み取れませんでした"
+
+// ---- key exchange ----
+
+type Kex = { name: String, pq: Bool }
+
+// The group a server settled on when offered only the classical groups.
+fn classical_kex(answer: tls.GroupAnswer) -> Kex? = {
+  let group = match answer {
+    tls.Retry(g) => some(g),
+    tls.Hello(g) => g,
+    _ => none,
+  }
+  group |> option.filter((g) => list.contains(tls.CLASSICAL_GROUPS, g)) |> option.flat_map((g) => tls.group_name(g)) |> option.map((name) => Kex { name: name, pq: false })
+}
+
+// A server supports X25519MLKEM768 when, offered that group alone and no
+// key, it asks for a key in it. When it was asked and did not, the answer to
+// the classical offer is what it uses. None when neither probe was answered,
+// and none when the X25519MLKEM768 hello never reached the server: a
+// connection that failed must not be reported as a server without it.
+fn kex_of(mlkem: tls.GroupAnswer, classical: tls.GroupAnswer) -> Kex? = match mlkem {
+  tls.Retry(g) if g == tls.X25519MLKEM768 => some(Kex { name: "X25519MLKEM768", pq: true }),
+  tls.Unasked => none,
+  _ => classical_kex(classical),
+}
+
+fn kex_verdict(kex: Kex?) -> String = match kex {
+  some(k) => if k.pq then "ok" else "advise",
+  none => "unknown",
+}
+
+// ---- keys ----
+
+fn key_label(key: x509.Key) -> String = match key.kind {
+  "EC" => if key.curve == "" then "楕円曲線（種類はわからない）" else key.curve,
+  "RSA" => if key.bits > 0 then "RSA ${key.bits} ビット" else "RSA",
+  "" => "わからない",
+  other => other,
+}
+
+fn is_p256(key: x509.Key) -> Bool = key.kind == "EC" and key.curve == "P-256"
+
+// A key is known unless it is an elliptic curve key of an unstated curve.
+fn is_known(key: x509.Key) -> Bool = key.kind != "EC" or key.curve != ""
+
+// The kind of key that signed cert, read off the signature: the issuer's own
+// certificate is not at hand when it is the one above the top of the chain.
+// For ECDSA the size of the signature's numbers gives the curve (the hash
+// named by the algorithm is the fallback); none when the algorithm says
+// nothing about the key.
+fn issuer_key(cert: x509.Certificate) -> x509.Key? = {
+  let algorithm = cert.signature_algorithm
+  if string.starts_with(algorithm, "ecdsa") then {
+    let size = cert.signature_size
+    let curve = if size > 0 then (if size <= 32 then "P-256" else if size <= 48 then "P-384" else "P-521") else match algorithm {
+      "ecdsa-with-SHA256" => "P-256",
+      "ecdsa-with-SHA384" => "P-384",
+      "ecdsa-with-SHA512" => "P-521",
+      _ => "",
+    }
+    some(x509.Key { kind: "EC", curve: curve, bits: x509.curve_bits(curve) })
+  } else if string.contains(string.to_upper(algorithm), "RSA") then some(x509.Key { kind: "RSA", curve: "", bits: 0 })
+  else if string.starts_with(algorithm, "Ed25519") or string.starts_with(algorithm, "ML-DSA") then some(x509.Key { kind: algorithm, curve: "", bits: 0 })
+  else none
+}
+
+// ---- the chain ----
+
+fn display_name(name: x509.Name) -> String = if name.cn != "" then name.cn else if name.o != "" then name.o else "（名前なし）"
+
+// A certificate authority whose key signs something in the chain.
+type Authority = { name: String, key: x509.Key, inferred: Bool }
+
+// Every certificate after the first is an authority's. So is the issuer of
+// the last one unless that one signed itself; its key is inferred from the
+// signature it left.
+fn authorities(certs: List[x509.Certificate]) -> List[Authority] = {
+  let sent = list.drop(certs, 1) |> list.map((c) => Authority { name: display_name(c.subject), key: c.key, inferred: false })
+  let above = match list.last(certs) {
+    some(top) if not top.self_signed => issuer_key(top) |> option.map((key) => Authority { name: display_name(top.issuer), key: key, inferred: true }) |> option.to_list,
+    _ => [],
+  }
+  sent + above
+}
+
+fn ca_verdict(cas: List[Authority]) -> String =
+  if list.any(cas, (ca) => is_p256(ca.key)) then "hit"
+  else if not list.is_empty(cas) and list.all(cas, (ca) => is_known(ca.key)) then "clear"
+  else "unknown"
+
+fn leaf_verdict(leaf: x509.Certificate) -> String = if is_p256(leaf.key) then "advise" else "clear"
+
+// All of ders as certificates, or the reason the chain cannot be judged: one
+// unreadable certificate would leave an authority's key out of the verdict.
+fn read_chain(ders: List[Bytes]) -> List[x509.Certificate]! = {
+  let (certs, problems) = result.partition(ders |> list.map((der) => x509.parse(der)))
+  if list.is_empty(problems) then ok(certs) else err(UNREADABLE_CERTIFICATE)
+}
+
+// ---- the answer, as JSON ----
+
+fn kex_value(kex: Kex?) -> Value = match kex {
+  some(k) => value.object([("name", value.string(k.name)), ("pq", value.bool(k.pq))]),
+  none => value.null(),
+}
+
+fn verdict_value(ca: String, leaf: String, kex: Kex?) -> Value =
+  value.object([("ca", value.string(ca)), ("leaf", value.string(leaf)), ("kex", value.string(kex_verdict(kex)))])
+
+fn chain_entry(index: Int, cert: x509.Certificate) -> Value = value.object([
+  ("role", value.string(if index == 0 then "leaf" else "ca")),
+  ("name", value.string(display_name(cert.subject))),
+  ("key", value.string(key_label(cert.key))),
+  ("sig_alg", value.string(cert.signature_algorithm)),
+  ("not_after", value.string(cert.not_after)),
+])
+
+// The site when no chain could be judged: why, and the key exchange if that
+// much was answered.
+fn failed_site(host: String, problem: String, kex: Kex?) -> Value = value.object([
+  ("host", value.string(host)),
+  ("port", value.int(443)),
+  ("error", value.string(problem)),
+  ("issuer", value.null()),
+  ("leaf", value.null()),
+  ("kex", kex_value(kex)),
+  ("p256_cas", value.array([])),
+  ("chain", value.array([])),
+  ("verdict", verdict_value("unknown", "unknown", kex)),
+])
+
+fn judged_site(host: String, leaf: x509.Certificate, certs: List[x509.Certificate], kex: Kex?) -> Value = {
+  let cas = authorities(certs)
+  let issuer = match list.first(cas) {
+    some(ca) => value.object([("name", value.string(ca.name)), ("key", value.string(key_label(ca.key))), ("inferred", value.bool(ca.inferred))]),
+    none => value.null(),
+  }
+  value.object([
+    ("host", value.string(host)),
+    ("port", value.int(443)),
+    ("error", value.string("")),
+    ("issuer", issuer),
+    ("leaf", value.object([("name", value.string(display_name(leaf.subject))), ("key", value.string(key_label(leaf.key))), ("not_after", value.string(leaf.not_after))])),
+    ("kex", kex_value(kex)),
+    ("p256_cas", value.array(cas |> list.filter((ca) => is_p256(ca.key)) |> list.map((ca) => value.string(ca.name)))),
+    ("chain", value.array(certs |> list.enumerate |> list.map(((index, cert)) => chain_entry(index, cert)))),
+    ("verdict", verdict_value(ca_verdict(cas), leaf_verdict(leaf), kex)),
+  ])
+}
+
+// Each certificate as a PEM block, leaf first, as the page reads them.
+fn pem(ders: List[Bytes]) -> String = ders |> list.map((der) => "-----BEGIN CERTIFICATE-----\n${string.chunk(base64.encode(der), 64) |> list.join("\n")}\n-----END CERTIFICATE-----\n") |> list.join("")
+
+// What was learned from one site. `ders` are the certificates it sent, leaf
+// first; when there are none, `problem` says why.
+type Findings = { ders: List[Bytes], problem: String, kex: Kex? }
+
+fn answer(status: Int, host: String, checked_at: String, site: Value, pem_text: String) -> Value = value.object([
+  ("status", value.int(status)),
+  ("host", value.string(host)),
+  ("checked_at", value.string(checked_at)),
+  ("tool", value.string(TOOL)),
+  ("site", site),
+  ("pem", value.string(pem_text)),
+])
+
+// The whole answer for a site that was probed: status 200 with the verdicts,
+// or 502 when no chain could be judged.
+fn report(host: String, checked_at: String, found: Findings) -> Value = {
+  let chain = if list.is_empty(found.ders) then err(if found.problem == "" then NOT_REACHED else found.problem) else read_chain(found.ders)
+  match chain {
+    ok([leaf, ..rest]) => answer(200, host, checked_at, judged_site(host, leaf, [leaf] + rest, found.kex), pem(found.ders)),
+    ok([]) => answer(502, host, checked_at, failed_site(host, NOT_REACHED, found.kex), ""),
+    err(problem) => answer(502, host, checked_at, failed_site(host, problem, found.kex), ""),
+  }
+}
+
+// The answer for input that was not probed at all.
+fn refusal(message: String) -> Value = value.object([("status", value.int(400)), ("error", value.string(message))])

@@ -1,0 +1,111 @@
+// The network side: sends one ClientHello on a fresh connection to port 443
+// and collects the reply. Up to three such exchanges make one check:
+//
+//   1. a TLS 1.2 hello, answered with the certificate chain in the clear;
+//   2. a TLS 1.3 hello offering only X25519MLKEM768 and no key, answered with
+//      a HelloRetryRequest by a server that supports the group;
+//   3. when it does not, the same hello offering the classical groups, to
+//      learn which one the server uses.
+//
+// Nothing here fails: an address that cannot be reached, a reply that stops
+// or is not TLS, and a deadline that passes all end as a value.
+import io
+import net
+import random
+import self.judge
+import self.tls
+
+let PORT = 443
+
+// How long one exchange may spend reading its reply.
+let EXCHANGE_MS = 8000
+
+// How long all the exchanges of one check may spend reading, together.
+let CHECK_MS = 22000
+
+// The most bytes one read asks for, and the most one exchange reads at all.
+let READ_BYTES = 16384
+
+let REPLY_LIMIT = 65536
+
+// What one exchange gave: whether the address was connected to at all, and
+// what was read.
+type Exchange = { connected: Bool, reply: tls.Reply }
+
+// Reads until a message whose type is in `want` arrives, the reply ends, the
+// peer closes, a read fails, `budget_ms` passes or REPLY_LIMIT is reached.
+effect fn read_reply(stream: net.TcpStream, want: List[Int], budget_ms: Int) -> tls.Reply = {
+  let started = datetime.now_ms()!
+  var reply = tls.empty_reply()
+  var taken = 0
+  var open = true
+  while open and not reply.finished {
+    let left = budget_ms - (datetime.now_ms()! - started)
+    if left <= 0 or taken >= REPLY_LIMIT then {
+      open = false
+    } else {
+      let chunk = net.tcp_read_timeout(stream, int.min(READ_BYTES, REPLY_LIMIT - taken), left) ?? bytes.new()
+      if bytes.is_empty(chunk) then {
+        open = false
+      } else {
+        taken = taken + bytes.len(chunk)
+        reply = tls.feed(reply, chunk, want)
+      }
+    }
+  }
+  reply
+}
+
+effect fn exchange(address: String, hello: Bytes, want: List[Int], budget_ms: Int) -> Exchange = match net.tcp_connect(address, PORT) {
+  ok(stream) => {
+    let reply = match io.write(stream, hello) {
+      ok(_) => read_reply(stream, want, budget_ms)!,
+      err(_) => tls.empty_reply(),
+    }
+    let _ = io.close(stream)
+    Exchange { connected: true, reply: reply }
+  },
+  err(_) => Exchange { connected: false, reply: tls.empty_reply() },
+}
+
+// The certificate chain, asked for with a TLS 1.2 hello.
+effect fn ask_chain(address: String, host: String, budget_ms: Int) -> Exchange =
+  exchange(address, tls.client_hello(host, false, tls.CLASSICAL_GROUPS, random.bytes(32)!, bytes.new()), [tls.CERTIFICATE], budget_ms)!
+
+// Which of `groups` the server accepts, asked with a TLS 1.3 hello that
+// sends no key. With no time left, or no connection, it is not asked.
+effect fn ask_group(address: String, host: String, groups: List[Int], budget_ms: Int) -> tls.GroupAnswer =
+  if budget_ms <= 0 then tls.Unasked
+  else {
+    let asked = exchange(address, tls.client_hello(host, true, groups, random.bytes(32)!, random.bytes(32)!), [tls.SERVER_HELLO], budget_ms)!
+    if asked.connected then tls.group_answer(asked.reply) else tls.Unasked
+  }
+
+// Whether a reply holds anything a TLS server would say.
+fn spoke_tls(reply: tls.Reply) -> Bool = not list.is_empty(reply.messages) or option.is_some(reply.alert)
+
+fn answered(answer: tls.GroupAnswer) -> Bool = answer != tls.Silent and answer != tls.Unasked
+
+// Why there is no chain to judge, "" when there is one. A server that
+// answers TLS but sends no certificate to a TLS 1.2 hello does not speak
+// TLS 1.2; one that says nothing at all was not reached.
+fn problem_of(first: tls.Reply, mlkem: tls.GroupAnswer, classical: tls.GroupAnswer) -> String =
+  if not list.is_empty(tls.chain_of(first)) then ""
+  else if spoke_tls(first) or answered(mlkem) or answered(classical) then judge.NO_CERTIFICATE
+  else judge.NOT_REACHED
+
+// One check of `host`, connecting to `address` (the name is sent only inside
+// the hello, as the server name). When the address cannot be connected to,
+// the other exchanges are not tried; the classical groups are asked about
+// only when the server was asked for X25519MLKEM768 and did not take it.
+effect fn check(address: String, host: String) -> judge.Findings = {
+  let deadline = datetime.now_ms()! + CHECK_MS
+  let first = ask_chain(address, host, EXCHANGE_MS)!
+  if not first.connected then judge.Findings { ders: [], problem: judge.NOT_REACHED, kex: none }
+  else {
+    let mlkem = ask_group(address, host, [tls.X25519MLKEM768], int.min(EXCHANGE_MS, deadline - datetime.now_ms()!))!
+    let settled = mlkem == tls.Retry(tls.X25519MLKEM768) or mlkem == tls.Unasked
+    let classical = if settled then tls.Unasked else ask_group(address, host, tls.CLASSICAL_GROUPS, int.min(EXCHANGE_MS, deadline - datetime.now_ms()!))!
+    judge.Findings { ders: tls.chain_of(first.reply), problem: problem_of(first.reply, mlkem, classical), kex: judge.kex_of(mlkem, classical) }
+  }
+}

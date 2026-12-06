@@ -1,4 +1,15 @@
-# GitHub Actions が毎回作り直す
-docs/report.json
+# ビルドで作られるもの
+api/dist/
+api/target/
+worker/node_modules/
+worker/.wrangler/
+infra/.terraform/
+*.tfstate
+*.tfstate.*
+
+# 手元だけの設定
+worker/.dev.vars
+*.tfvars
+
 __pycache__/
 .DS_Store

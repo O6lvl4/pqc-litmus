@@ -1,0 +1,170 @@
+// Tests for target.almd: reading the host a person typed, and telling public
+// addresses from the ones the probe must not connect to.
+import net
+import self.target
+
+fn public(text: String) -> Bool = match net.parse_ip(text) {
+  ok(ip) => target.is_public(ip),
+  err(_) => false,
+}
+
+fn chosen(texts: List[String]) -> String! = target.choose(texts |> list.filter_map((text) => net.parse_ip(text)?))
+
+test "a plain name is itself" {
+  assert_eq(target.parse_host("example.com"), ok("example.com"))
+  assert_eq(target.parse_host("www.example.co.jp"), ok("www.example.co.jp"))
+  assert_eq(target.parse_host("xn--eckwd4c7c.xn--zckzah"), ok("xn--eckwd4c7c.xn--zckzah"))
+  assert_eq(target.parse_host("a-b.c1.d"), ok("a-b.c1.d"))
+}
+
+test "case, spaces, a scheme, a path and a query are dropped" {
+  assert_eq(target.parse_host("  Example.COM \n"), ok("example.com"))
+  assert_eq(target.parse_host("https://Example.com/x?y=1"), ok("example.com"))
+  assert_eq(target.parse_host("HTTPS://example.com"), ok("example.com"))
+  assert_eq(target.parse_host("http://example.com/"), ok("example.com"))
+  assert_eq(target.parse_host("example.com/path/to?q=a:b"), ok("example.com"))
+  assert_eq(target.parse_host("example.com?x=1"), ok("example.com"))
+  assert_eq(target.parse_host("git+ssh://example.com/repo"), ok("example.com"))
+}
+
+test "port 443 may be written, and no other port" {
+  assert_eq(target.parse_host("example.com:443"), ok("example.com"))
+  assert_eq(target.parse_host("https://example.com:443/x"), ok("example.com"))
+  assert_eq(target.parse_host("example.com:22"), err(target.UNREADABLE))
+  assert_eq(target.parse_host("example.com:8443"), err(target.UNREADABLE))
+  assert_eq(target.parse_host("example.com:0"), err(target.UNREADABLE))
+  assert_eq(target.parse_host("example.com:"), err(target.UNREADABLE))
+  assert_eq(target.parse_host("example.com:443443"), err(target.UNREADABLE))
+  assert_eq(target.parse_host("example.com:44a"), err(target.UNREADABLE))
+}
+
+test "what is not a host name is refused" {
+  assert_eq(target.parse_host(""), err(target.UNREADABLE))
+  assert_eq(target.parse_host("   "), err(target.UNREADABLE))
+  assert_eq(target.parse_host("localhost"), err(target.UNREADABLE))
+  assert_eq(target.parse_host("a.b; rm"), err(target.UNREADABLE))
+  assert_eq(target.parse_host("a.b;rm"), err(target.UNREADABLE))
+  assert_eq(target.parse_host("example.com."), err(target.UNREADABLE))
+  assert_eq(target.parse_host(".example.com"), err(target.UNREADABLE))
+  assert_eq(target.parse_host("exa mple.com"), err(target.UNREADABLE))
+  assert_eq(target.parse_host("-a.example.com"), err(target.UNREADABLE))
+  assert_eq(target.parse_host("a-.example.com"), err(target.UNREADABLE))
+  assert_eq(target.parse_host("a..example.com"), err(target.UNREADABLE))
+  assert_eq(target.parse_host("user@example.com"), err(target.UNREADABLE))
+  assert_eq(target.parse_host("example.com#top"), err(target.UNREADABLE))
+  assert_eq(target.parse_host("a_b.example.com"), err(target.UNREADABLE))
+  assert_eq(target.parse_host("日本語.jp"), err(target.UNREADABLE))
+  assert_eq(target.parse_host("[::1]"), err(target.UNREADABLE))
+  assert_eq(target.parse_host("[::1]:443"), err(target.UNREADABLE))
+  assert_eq(target.parse_host("$(id).example.com"), err(target.UNREADABLE))
+  assert_eq(target.parse_host("://example.com"), err(target.UNREADABLE))
+}
+
+test "names and labels have a longest length" {
+  let label63 = string.repeat("a", 63)
+  assert_eq(target.parse_host("${label63}.com"), ok("${label63}.com"))
+  assert_eq(target.parse_host("a${label63}.com"), err(target.UNREADABLE))
+  // 4 labels of 62 and the dots between them: 251 characters, then 253, then 254
+  let base = list.repeat(string.repeat("b", 62), 4) |> list.join(".")
+  assert_eq(string.len(base), 251)
+  assert(result.is_ok(target.parse_host("c.${base}")))
+  assert_eq(target.parse_host("cc.${base}"), err(target.UNREADABLE))
+}
+
+test "an IP address is not a name" {
+  assert_eq(target.parse_host("127.0.0.1"), err(target.IP_LITERAL))
+  assert_eq(target.parse_host("8.8.8.8"), err(target.IP_LITERAL))
+  assert_eq(target.parse_host("https://192.168.1.1/admin"), err(target.IP_LITERAL))
+  assert_eq(target.parse_host("127.0.0.1:443"), err(target.IP_LITERAL))
+  assert_eq(target.parse_host("127.1"), err(target.IP_LITERAL))
+  // the port is checked first
+  assert_eq(target.parse_host("127.0.0.1:22"), err(target.UNREADABLE))
+  // a name that only looks like one is a name
+  assert_eq(target.parse_host("1.1.1.one"), ok("1.1.1.one"))
+}
+
+test "addresses on the public internet are public" {
+  assert(public("8.8.8.8"))
+  assert(public("1.1.1.1"))
+  assert(public("104.20.23.154"))
+  assert(public("172.66.147.243"))
+  assert(public("100.63.255.255"))
+  assert(public("100.128.0.1"))
+  assert(public("172.15.255.255"))
+  assert(public("172.32.0.1"))
+  assert(public("223.255.255.255"))
+  assert(public("2606:4700::1"))
+  assert(public("2606:4700:10::6814:179a"))
+  assert(public("2001:4860:4860::8888"))
+  assert(public("2a00:1450:4001:81b::200e"))
+}
+
+test "IPv4 addresses that stay inside are not public" {
+  assert(not public("127.0.0.1"))
+  assert(not public("127.255.255.254"))
+  assert(not public("10.0.0.1"))
+  assert(not public("100.64.0.1"))
+  assert(not public("100.127.255.255"))
+  assert(not public("169.254.1.1"))
+  assert(not public("169.254.169.254"))
+  assert(not public("172.16.0.1"))
+  assert(not public("172.31.255.255"))
+  assert(not public("192.168.1.1"))
+  assert(not public("0.0.0.0"))
+  assert(not public("0.1.2.3"))
+  assert(not public("224.0.0.1"))
+  assert(not public("240.0.0.1"))
+  assert(not public("255.255.255.255"))
+  assert(not public("192.0.2.1"))
+  assert(not public("198.18.0.1"))
+  assert(not public("198.51.100.7"))
+  assert(not public("203.0.113.7"))
+}
+
+test "IPv6 addresses that stay inside are not public" {
+  assert(not public("::1"))
+  assert(not public("::"))
+  assert(not public("fe80::1"))
+  assert(not public("febf::1"))
+  assert(not public("fc00::1"))
+  assert(not public("fd12:3456:789a::1"))
+  assert(not public("ff02::1"))
+  assert(not public("2001:db8::1"))
+  assert(not public("2002:7f00:1::1"))
+  assert(not public("2001::1"))
+  assert(not public("fec0::1"))
+}
+
+test "an IPv6 address that carries an IPv4 address is judged by it" {
+  assert(not public("::ffff:127.0.0.1"))
+  assert(not public("::ffff:10.0.0.1"))
+  assert(not public("::ffff:192.168.1.1"))
+  assert(public("::ffff:8.8.8.8"))
+  assert(not public("64:ff9b::7f00:1"))
+  assert(not public("64:ff9b::a00:1"))
+  assert(public("64:ff9b::808:808"))
+  // an IPv4-compatible address (::a.b.c.d) is never public
+  assert(not public("::8.8.8.8"))
+}
+
+test "what is not an address is not public" {
+  assert(not public("example.com"))
+  assert(not public(""))
+  assert(not target.is_public(net.V6([0x2606, 0x4700])))
+  assert(not target.is_public(net.V6([])))
+}
+
+test "an IPv4 address is preferred, in the order the name gave them" {
+  assert_eq(chosen(["2606:4700:10::6814:179a", "172.66.147.243", "104.20.23.154"]), ok("172.66.147.243"))
+  assert_eq(chosen(["8.8.8.8"]), ok("8.8.8.8"))
+  assert_eq(chosen(["2606:4700::1", "2606:4700::2"]), ok("2606:4700::1"))
+}
+
+test "one address inside refuses the whole name" {
+  assert_eq(chosen(["8.8.8.8", "127.0.0.1"]), err(target.NOT_PUBLIC))
+  assert_eq(chosen(["127.0.0.1"]), err(target.NOT_PUBLIC))
+  assert_eq(chosen(["8.8.8.8", "::1"]), err(target.NOT_PUBLIC))
+  assert_eq(chosen(["2606:4700::1", "fe80::1"]), err(target.NOT_PUBLIC))
+  assert_eq(chosen(["10.0.0.1", "8.8.8.8"]), err(target.NOT_PUBLIC))
+  assert_eq(chosen([]), err(target.NOT_PUBLIC))
+}

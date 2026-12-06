@@ -1,0 +1,58 @@
+// Tests for the part of probe.almd that needs no network: telling a server
+// that does not speak TLS 1.2 from one that was not reached.
+import self.judge
+import self.probe
+import self.sample_chain
+import self.tls
+
+fn record(kind: Int, payload: Bytes) -> Bytes = bytes.from_list([kind, 3, 3]) + tls.vec(2, payload)
+
+fn handshake(kind: Int, body: Bytes) -> Bytes = bytes.from_list([kind]) + tls.vec(3, body)
+
+fn reply_of(wire: Bytes) -> tls.Reply = tls.feed(tls.empty_reply(), wire, [tls.CERTIFICATE])
+
+fn with_chain() -> tls.Reply = {
+  let body = tls.vec(3, sample_chain.chain() |> list.fold(bytes.new(), (acc, der) => acc + tls.vec(3, der)))
+  reply_of(record(22, handshake(tls.SERVER_HELLO, bytes.zeros(40)) + handshake(tls.CERTIFICATE, body)))
+}
+
+test "a reply with a chain has no problem, whatever the group probes said" {
+  assert_eq(probe.problem_of(with_chain(), tls.Retry(0x11EC), tls.Unasked), "")
+  assert_eq(probe.problem_of(with_chain(), tls.Silent, tls.Silent), "")
+  assert_eq(probe.problem_of(with_chain(), tls.Unasked, tls.Unasked), "")
+}
+
+test "an alert to the TLS 1.2 hello is a server without TLS 1.2" {
+  let alert = reply_of(record(21, bytes.from_list([2, 70])))
+  assert_eq(probe.problem_of(alert, tls.Retry(0x11EC), tls.Unasked), judge.NO_CERTIFICATE)
+  assert_eq(probe.problem_of(alert, tls.Silent, tls.Silent), judge.NO_CERTIFICATE)
+}
+
+test "a ServerHello with no Certificate after it is not a chain" {
+  let hello_only = reply_of(record(22, handshake(tls.SERVER_HELLO, bytes.zeros(40))))
+  assert_eq(probe.problem_of(hello_only, tls.Silent, tls.Silent), judge.NO_CERTIFICATE)
+}
+
+test "silence to the TLS 1.2 hello but an answer to TLS 1.3 is a server without TLS 1.2" {
+  assert_eq(probe.problem_of(tls.empty_reply(), tls.Retry(0x11EC), tls.Unasked), judge.NO_CERTIFICATE)
+  assert_eq(probe.problem_of(tls.empty_reply(), tls.Refused(40), tls.Retry(0x001D)), judge.NO_CERTIFICATE)
+  assert_eq(probe.problem_of(tls.empty_reply(), tls.Refused(40), tls.Refused(40)), judge.NO_CERTIFICATE)
+}
+
+test "silence all round is a site that was not reached" {
+  assert_eq(probe.problem_of(tls.empty_reply(), tls.Silent, tls.Silent), judge.NOT_REACHED)
+  assert_eq(probe.problem_of(tls.empty_reply(), tls.Unasked, tls.Unasked), judge.NOT_REACHED)
+  // bytes that are not TLS are not an answer
+  assert_eq(probe.problem_of(reply_of(bytes.from_string("HTTP/1.1 400 Bad Request\r\n\r\n")), tls.Silent, tls.Silent), judge.NOT_REACHED)
+}
+
+test "what a TLS server says, and what it does not" {
+  assert(probe.spoke_tls(with_chain()))
+  assert(probe.spoke_tls(reply_of(record(21, bytes.from_list([2, 40])))))
+  assert(not probe.spoke_tls(tls.empty_reply()))
+  assert(probe.answered(tls.Retry(0x11EC)))
+  assert(probe.answered(tls.Hello(none)))
+  assert(probe.answered(tls.Refused(40)))
+  assert(not probe.answered(tls.Silent))
+  assert(not probe.answered(tls.Unasked))
+}

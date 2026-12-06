@@ -1,11 +1,9 @@
-// node tests/test.js で動かす。外へはつながない。
-'use strict';
-const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
-const PQC = require('../docs/pqc.js');
+// node tests/test.mjs で動かす。外へはつながない。
+import assert from 'node:assert';
+import fs from 'node:fs';
+import * as PQC from '../web/src/lib/pqc.js';
 
-const read = (name) => fs.readFileSync(path.join(__dirname, 'samples', name), 'utf8');
+const read = (name) => fs.readFileSync(new URL('./samples/' + name, import.meta.url), 'utf8');
 let passed = 0;
 function test(name, fn) {
   fn();
