@@ -9,10 +9,19 @@ const RETRY = "请稍候再试。";
 const ENTER_URL = "请输入 URL。例如：https://example.com";
 const PUBLIC_ONLY = "只能检查在互联网上公开的网站。";
 
+const USE_COMMAND =
+  "本页面通过 TLS 1.2 读取证书，因此无法检查只接受 TLS 1.3 的服务器。可以用命令检查。";
+
 const siteReasons = {
   not_reached: "无法连接",
-  no_certificate: "未能收到证书（服务器不支持 TLS 1.2）",
+  no_certificate: "未通过 TLS 1.2 发送证书",
   unreadable_certificate: "无法读取证书",
+};
+
+const siteAdvice = {
+  not_reached: PUBLIC_ONLY,
+  no_certificate: USE_COMMAND,
+  unreadable_certificate: PUBLIC_ONLY,
 };
 
 export const zh: Messages = {
@@ -151,8 +160,10 @@ export const zh: Messages = {
     announce: (message) => `无法检查。${message}`,
     message: (error) => {
       switch (error.code) {
-        case "unreachable":
-          return `${error.host}：${siteReasons[error.reason || "not_reached"]}。${PUBLIC_ONLY}`;
+        case "unreachable": {
+          const reason = error.reason || "not_reached";
+          return `${error.host}：${siteReasons[reason]}。${siteAdvice[reason]}`;
+        }
         case "empty_url":
         case "invalid_url":
           return ENTER_URL;

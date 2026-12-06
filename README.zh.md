@@ -223,7 +223,7 @@ flowchart LR
   worker -->|"签名密钥的列表"| site
 ```
 
-- 不做密码运算。用 TLS 1.2 发起连接时，服务器会以明文返回证书链。用 TLS 1.3 提出“密钥交换只用 X25519MLKEM768”时，支持的服务器会返回相同的编号。只需读取这两个应答，所以没有使用 OpenSSL。
+- 不做密码运算。用 TLS 1.2 发起连接时，服务器会以明文返回证书链。用 TLS 1.3 提出“密钥交换只用 X25519MLKEM768”时，支持的服务器会返回相同的编号。只需读取这两个应答，所以没有使用 OpenSSL。只接受 TLS 1.3 的服务器会加密发送证书，因此 API 无法读取，页面也会如实提示；这样的服务器可以用命令检查。
 - 之所以使用容器，是因为 Worker 的 TCP 套接字无法连接 Cloudflare 的 IP 范围。要检查位于 Cloudflare 后面的网站，必须从容器直接连接。
 - 在容器中，由 [Nautra](https://github.com/Aid-On/nautra) 运行 wasm。Nautra 把出站连接限制为只能使用 443 号端口，内存上限为 32 MiB。程序先解析名称，只有解析出的地址全部是互联网上的公共地址时，才连接这些地址。
 - 能从 DNS 看到的内容（DNSSEC 签名的算法、CAA、接收邮件的服务器、HTTP/3 的通告），由 Worker 查询公共 DNS 得到（`worker/src/dns.js`）。使用的是 `cloudflare-dns.com`，不连接对方的网站。

@@ -11,10 +11,22 @@ const RETRY = "Wait a moment and try again.";
 const ENTER_URL = "Enter a URL. Example: https://example.com";
 const PUBLIC_ONLY = "Only sites open to the internet can be checked.";
 
+// A server that accepts TLS 1.3 only sends its certificate encrypted. The API reads the
+// certificate from a TLS 1.2 reply, so it gets none; the command reads either.
+const USE_COMMAND =
+  "This page reads the certificate over TLS 1.2, so it cannot check a server that accepts TLS 1.3 only. The command can check it.";
+
 const siteReasons = {
   not_reached: "could not be reached",
-  no_certificate: "did not send a certificate (the server does not support TLS 1.2)",
+  no_certificate: "did not send a certificate over TLS 1.2",
   unreadable_certificate: "sent a certificate that could not be read",
+};
+
+// What the visitor is told after the reason.
+const siteAdvice = {
+  not_reached: PUBLIC_ONLY,
+  no_certificate: USE_COMMAND,
+  unreadable_certificate: PUBLIC_ONLY,
 };
 
 export const en: Messages = {
@@ -158,8 +170,10 @@ export const en: Messages = {
     announce: (message) => `Could not check. ${message}`,
     message: (error) => {
       switch (error.code) {
-        case "unreachable":
-          return `${error.host} ${siteReasons[error.reason || "not_reached"]}. ${PUBLIC_ONLY}`;
+        case "unreachable": {
+          const reason = error.reason || "not_reached";
+          return `${error.host} ${siteReasons[reason]}. ${siteAdvice[reason]}`;
+        }
         case "empty_url":
         case "invalid_url":
           return ENTER_URL;

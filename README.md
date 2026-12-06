@@ -223,7 +223,7 @@ flowchart LR
   worker -->|"List of signing keys"| site
 ```
 
-- It does no cryptographic computation. When it speaks TLS 1.2 to a server, the server returns the certificate chain in plaintext. When it offers "X25519MLKEM768 only for key exchange" in TLS 1.3, a server that supports it returns the same number. It only reads these two replies, so it does not use OpenSSL.
+- It does no cryptographic computation. When it speaks TLS 1.2 to a server, the server returns the certificate chain in plaintext. When it offers "X25519MLKEM768 only for key exchange" in TLS 1.3, a server that supports it returns the same number. It only reads these two replies, so it does not use OpenSSL. A server that accepts TLS 1.3 only sends its certificate encrypted, so the API cannot read it and the page says so; the command can check such a server.
 - A container is used because a Worker's TCP sockets cannot connect to Cloudflare's IP ranges. To check a site behind Cloudflare, the connection has to be made directly from a container.
 - Inside the container, [Nautra](https://github.com/Aid-On/nautra) runs the wasm. Nautra restricts outbound connections to port 443 only, and memory is limited to 32 MiB. The program resolves the name, and connects to the resolved addresses only when all of them are public addresses on the internet.
 - What is visible in DNS (the DNSSEC signature algorithm, CAA, the servers that receive mail, and the HTTP/3 advertisement) is checked by the Worker, which queries a public DNS service (`worker/src/dns.js`). It uses `cloudflare-dns.com` and does not connect to the target site.

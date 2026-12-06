@@ -9,10 +9,20 @@ const RETRY = "少し待ってから、もう一度試してください。";
 const ENTER_URL = "URL を入れてください。例: https://example.com";
 const PUBLIC_ONLY = "インターネットに公開されているサイトだけを調べられます。";
 
+const PUBLIC_SITES = "調べられるのは、インターネットに公開されているサイトだけです。";
+const USE_COMMAND =
+  "このページは TLS 1.2 で証明書を読むので、TLS 1.3 だけを受け付けるサーバーは調べられません。コマンドなら調べられます。";
+
 const siteReasons = {
   not_reached: "つながりませんでした",
-  no_certificate: "証明書を受け取れませんでした（TLS 1.2 に対応していないサーバーです）",
+  no_certificate: "TLS 1.2 では証明書を送ってきませんでした",
   unreadable_certificate: "証明書を読み取れませんでした",
+};
+
+const siteAdvice = {
+  not_reached: PUBLIC_SITES,
+  no_certificate: USE_COMMAND,
+  unreadable_certificate: PUBLIC_SITES,
 };
 
 export const ja: Messages = {
@@ -157,8 +167,10 @@ export const ja: Messages = {
     announce: (message) => `調べられませんでした。${message}`,
     message: (error) => {
       switch (error.code) {
-        case "unreachable":
-          return `${error.host} は、${siteReasons[error.reason || "not_reached"]}。調べられるのは、インターネットに公開されているサイトだけです。`;
+        case "unreachable": {
+          const reason = error.reason || "not_reached";
+          return `${error.host} は、${siteReasons[reason]}。${siteAdvice[reason]}`;
+        }
         case "empty_url":
         case "invalid_url":
           return ENTER_URL;
