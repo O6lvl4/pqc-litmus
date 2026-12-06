@@ -1,5 +1,7 @@
 # pqc-litmus
 
+[English](README.md) · 日本語 · [中文](README.zh.md)
+
 自分のサイトの証明書と鍵交換を確かめるためのリポジトリです。
 
 2026年12月2日、米政府の3つの機関（ONCD・NSA・CISA）が、米国の AI 企業から、いま使われている一部の暗号に影響する発見の開示を受けたと発表しました。何が見つかったのかは公表されていません。
@@ -44,6 +46,8 @@
 
 メールサーバー、SSH、HTTP/3 の鍵交換は、ページでは調べません。下のコマンドで調べます。
 
+ページは英語、日本語、中国語で出ます。言語はアドレスに入ります（`/en/`、`/ja/`、`/zh/`）。言語の付かないアドレスを開くと、前に選んだ言語か、ブラウザーの言語の設定に合わせて、どれかに送ります。右上で、言語と、明るい配色・暗い配色を切り替えられます。配色は、選ばなければ端末の設定に合わせます。
+
 ページのデザインは Figma Make で作ったもので、書き出したプロジェクトをそのまま `web/` に置いています（React と Vite）。API を呼ぶところだけを `web/src/api.ts` に分けてあります。証明書の中身を読んで判定するのは、ブラウザの中の `web/src/lib/pqc.js` です。
 
 静的なページからは、相手のサイトの証明書を直接読めません。実際にサイトへつなぐのは、下の「アドレスだけで調べる API」です。入れた URL のうち、サイトの名前だけを API に送ります。
@@ -53,7 +57,10 @@ $ cd web
 $ pnpm install
 $ echo 'VITE_PQC_LITMUS_API=http://127.0.0.1:8787' > .env.local   # 手元の API を使うとき
 $ pnpm dev
+$ pnpm run build:pages   # 公開する形にビルドする。dist/ に、言語ごとのページと入口のページができる
 ```
+
+ページの文言は `web/src/i18n/` にあります。言語ごとに1ファイルで、タイトルと説明文は `languages.json` です。
 
 ## コマンド
 
@@ -94,6 +101,8 @@ Windows では、PowerShell で次のようにします。
 
 それぞれのファイルの SHA-256 は、同じ場所の `SHA256SUMS` にあります。macOS でブラウザーからダウンロードすると、macOS が開くのを止めることがあります。上の `curl` で取るか、`xattr -d com.apple.quarantine pqc-litmus` を実行してください。
 
+出力は英語が既定です。`--lang ja` を付けるか、環境変数 `LANG` が `ja` で始まっていれば（`ja_JP.UTF-8` など）、日本語で出ます。下は日本語の環境で動かした例です。
+
 ```
 $ pqc-litmus example.com
 example.com
@@ -115,6 +124,9 @@ example.com
 | Markdown の表で出す | `pqc-litmus -f domains.txt --markdown` |
 | JSON で出す | `pqc-litmus -f domains.txt --json` |
 | 当てはまるサイトがあれば終了コードを 2 にする | `pqc-litmus -f domains.txt --strict` |
+| 出力の言語を決める（`en` か `ja`） | `pqc-litmus --lang ja example.com` |
+
+JSON の中の文（エラーの理由、鍵の種類の呼び方など）も、出力の言語に合わせて変わります。スクリプトから JSON を読むときは、`--lang en` を付けて言語を固定してください。項目の名前と並びは、言語で変わりません。
 
 TLS は Go の標準ライブラリでつなぎます。証明書チェーンが信頼できるかは確かめず、サーバーが送ってきた証明書をそのまま読みます。期限の切れた証明書のサイトでも、鍵の種類は出ます。HTTP/3 を調べるところだけ、[quic-go](https://github.com/quic-go/quic-go) を使っています。
 
