@@ -20,7 +20,8 @@ import (
 	"golang.org/x/net/idna"
 )
 
-// 日付が決まっているのは、Chrome が 2027年3月15日から、P-256 の鍵を使う認証局を信頼しない予定だという変更だけ。
+// The only change with a set date: from this day Chrome plans to stop trusting certificate
+// authorities that use P-256 keys.
 const chromeDate = "2027-03-15"
 
 var (
@@ -30,11 +31,11 @@ var (
 	pqRE     = regexp.MustCompile(`(?i)MLKEM|ML-KEM|Kyber`)
 )
 
-// 申し出る鍵交換。いまのブラウザと同じく X25519MLKEM768 を先頭に置く。
-// Go の既定に任せると、Go のバージョンで申し出る中身が変わるので、ここで決めておく。
+// The key exchange groups to offer. X25519MLKEM768 comes first, as in current browsers.
+// Go's own default changes from one Go version to the next, so the list is fixed here.
 var offeredGroups = []tls.CurveID{tls.X25519MLKEM768, tls.X25519, tls.CurveP256, tls.CurveP384, tls.CurveP521}
 
-// parseHost は、入力からホスト名とポートを取り出す。読めなければ ok が false。
+// parseHost takes the host name and the port out of what the user gave. ok is false when it cannot be read.
 func parseHost(text string, defaultPort int) (host string, port int, ok bool) {
 	s := strings.ToLower(strings.TrimSpace(text))
 	s = schemeRE.ReplaceAllString(s, "")
@@ -58,7 +59,7 @@ func parseHost(text string, defaultPort int) (host string, port int, ok bool) {
 	return s, port, true
 }
 
-// certKey は証明書の鍵の種類。Type は EC、RSA など。
+// certKey is the kind of key in a certificate. Type is EC, RSA and so on.
 type certKey struct {
 	Type  string
 	Curve string
@@ -68,19 +69,19 @@ type certKey struct {
 func keyLabel(key *certKey) string {
 	switch {
 	case key == nil:
-		return "わからない"
+		return msg.unknown
 	case key.Type == "EC":
 		if key.Curve == "" {
-			return "楕円曲線（種類はわからない）"
+			return msg.ecUnknown
 		}
 		return key.Curve
 	case key.Type == "RSA":
 		if key.Bits == 0 {
 			return "RSA"
 		}
-		return fmt.Sprintf("RSA %d ビット", key.Bits)
+		return msg.rsaBits(key.Bits)
 	case key.Type == "":
-		return "わからない"
+		return msg.unknown
 	}
 	return key.Type
 }
@@ -105,7 +106,7 @@ func keyOf(cert *x509.Certificate) certKey {
 	return certKey{Type: cert.PublicKeyAlgorithm.String()}
 }
 
-// 署名の方式の名前。これまでの出力（openssl の呼び名）と同じ名前で出す。
+// Names of the signature algorithms. They are the names openssl prints, which the output has used from the start.
 var sigAlgNames = map[x509.SignatureAlgorithm]string{
 	x509.MD5WithRSA:       "md5WithRSAEncryption",
 	x509.SHA1WithRSA:      "sha1WithRSAEncryption",
@@ -132,10 +133,11 @@ func sigAlgName(alg x509.SignatureAlgorithm) string {
 	return alg.String()
 }
 
-// issuerKeyFromSignature は、認証局の証明書がないときに、署名の方式から認証局の鍵の種類を推し量る。
+// issuerKeyFromSignature infers the kind of a CA's key from the signature algorithm, for when
+// the CA's own certificate is not at hand.
 //
-// 公開の認証局は、P-256 の鍵なら SHA-256、P-384 の鍵なら SHA-384 で署名する決まりになっている
-// （CA/Browser Forum の Baseline Requirements 7.1.3.2）。
+// A public CA has to sign with SHA-256 when its key is P-256 and with SHA-384 when it is P-384
+// (CA/Browser Forum Baseline Requirements 7.1.3.2).
 func issuerKeyFromSignature(alg x509.SignatureAlgorithm) *certKey {
 	switch alg {
 	case x509.ECDSAWithSHA256:
@@ -155,7 +157,8 @@ var dnShortNames = map[string]string{
 	"2.5.4.3": "CN", "2.5.4.6": "C", "2.5.4.7": "L", "2.5.4.8": "ST", "2.5.4.10": "O", "2.5.4.11": "OU",
 }
 
-// displayName は、証明書の名前（CN）を返す。CN がない証明書は、名前の全体を「C = US, O = …」の形で返す。
+// displayName returns the name in a certificate (CN). A certificate without a CN gets its
+// whole name, written as "C = US, O = ...".
 func displayName(name pkix.Name) string {
 	if name.CommonName != "" {
 		return strings.TrimSpace(name.CommonName)
@@ -213,7 +216,8 @@ func groupName(id tls.CurveID) string {
 	return id.String()
 }
 
-// 調べるだけで、中身は送らない。古いサーバーの証明書も読めるように、古い方式も申し出る。
+// The connection only looks and sends no content, so old cipher suites are offered too.
+// That way the certificate of an old server can still be read.
 func allCipherSuites() []uint16 {
 	var ids []uint16
 	for _, s := range tls.CipherSuites() {
@@ -225,8 +229,8 @@ func allCipherSuites() []uint16 {
 	return ids
 }
 
-// clientConfig は、調べるときの TLS の設定。証明書チェーンが信頼できるかは確かめない。
-// 期限切れの証明書でも、サーバーが送ってきたものをそのまま読むため。
+// clientConfig is the TLS setting for a check. Whether the chain can be trusted is not verified:
+// what the server sent is read as it is, even when a certificate has expired.
 func clientConfig(host string) *tls.Config {
 	return &tls.Config{
 		ServerName:         host,
@@ -237,8 +241,8 @@ func clientConfig(host string) *tls.Config {
 	}
 }
 
-// fetchSite は、相手につないで TLS の最初のやり取りだけをして、決まった内容を返す。
-// starttls に smtp などを渡すと、平文で話し始めてから TLS に切り替える（メールのサーバー向け）。
+// fetchSite connects, does the TLS handshake and nothing more, and returns what was agreed.
+// With starttls set to smtp and the like, it starts in plain text and then switches to TLS (for mail servers).
 func fetchSite(host string, port int, timeout time.Duration, starttls string) (*tls.ConnectionState, error) {
 	deadline := time.Now().Add(timeout)
 	dialer := net.Dialer{Deadline: deadline}
@@ -269,11 +273,11 @@ func isTimeout(err error) bool {
 func connectError(err error) string {
 	switch {
 	case isTimeout(err):
-		return "時間内に返事がありませんでした"
+		return msg.noReply
 	case strings.Contains(err.Error(), "x509:") || strings.Contains(err.Error(), "failed to parse certificate"):
-		return "証明書を読み取れませんでした"
+		return msg.badCert
 	}
-	return "つながりませんでした"
+	return msg.noConnection
 }
 
 func checkSite(host string, port int, timeout time.Duration, starttls string) *Site {
@@ -294,11 +298,11 @@ type caInfo struct {
 	Inferred bool
 }
 
-// judgeSite は、サーバーが送ってきた証明書チェーンと、決まった鍵交換から判定する。
+// judgeSite judges from the certificate chain the server sent and the key exchange that was agreed.
 func judgeSite(host string, port int, state *tls.ConnectionState) *Site {
 	site := emptySite(host, port, "")
 	if len(state.PeerCertificates) == 0 {
-		site.Error = "証明書を読み取れませんでした"
+		site.Error = msg.badCert
 		return site
 	}
 	certs := make([]certInfo, len(state.PeerCertificates))
@@ -312,7 +316,7 @@ func judgeSite(host string, port int, state *tls.ConnectionState) *Site {
 	for _, c := range certs[1:] {
 		cas = append(cas, caInfo{Name: c.Name, Key: c.Key})
 	}
-	// サーバーは、いちばん上の認証局の証明書をふつう送ってこない。その鍵は、付いている署名から推し量る。
+	// A server usually does not send the certificate of the topmost CA. Its key is inferred from the signature it made.
 	if top := certs[len(certs)-1]; !top.SelfSigned {
 		if k := issuerKeyFromSignature(top.Alg); k != nil {
 			cas = append(cas, caInfo{Name: top.IssuerName, Key: *k, Inferred: true})

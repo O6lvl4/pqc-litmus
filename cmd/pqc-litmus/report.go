@@ -1,8 +1,10 @@
 package main
 
-// 結果の形。--json で出す名前と並びは、スキル（skills/pqc-litmus/SKILL.md）が読むので変えない。
+// The shape of the results. The skill (skills/pqc-litmus/SKILL.md) reads the names and the
+// order that --json prints, so they stay as they are. Only the texts meant for people
+// (errors, key names, the tool label) follow the language.
 
-// Verdict は判定。ca は hit / clear / unknown、leaf は advise / clear / unknown、kex は ok / advise / unknown。
+// Verdict is the judgment. ca is hit / clear / unknown, leaf is advise / clear / unknown, kex is ok / advise / unknown.
 type Verdict struct {
 	CA   string `json:"ca"`
 	Leaf string `json:"leaf"`
@@ -34,7 +36,7 @@ type ChainCert struct {
 	NotAfter string `json:"not_after"`
 }
 
-// Site は、TLS でつないだ相手 1 つぶんの結果。Web のサイトにも、メールのサーバーにも使う。
+// Site is the result for one peer reached over TLS. It serves for a web site and for a mail server alike.
 type Site struct {
 	Host     string       `json:"host"`
 	Port     int          `json:"port"`
@@ -62,7 +64,7 @@ type Zone struct {
 	P256  bool   `json:"p256"`
 }
 
-// DNSSEC の Signed は、署名されていれば true、いなければ false、わからなければ null。
+// Signed is true when the name is signed, false when it is not, and null when that could not be told.
 type DNSSEC struct {
 	Signed    *bool  `json:"signed"`
 	Validated bool   `json:"validated"`
@@ -108,7 +110,7 @@ type SSHResult struct {
 	Error       string   `json:"error"`
 }
 
-// HTTP3Result の Status は pq / classical / none / failed。
+// Status is pq / classical / none / failed.
 type HTTP3Result struct {
 	Status string `json:"status"`
 	Error  string `json:"error"`
@@ -168,7 +170,7 @@ type Report struct {
 	DoH        string      `json:"doh,omitempty"`
 }
 
-// emptySite は、確かめられなかった相手の結果。
+// emptySite is the result for a peer that could not be checked.
 func emptySite(host string, port int, message string) *Site {
 	return &Site{Host: host, Port: port, Error: message, P256CAs: []string{}, Chain: []ChainCert{},
 		Verdict: Verdict{CA: "unknown", Leaf: "unknown", Kex: "unknown"}}

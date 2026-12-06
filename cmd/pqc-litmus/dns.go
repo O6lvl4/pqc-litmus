@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/hex"
-	"fmt"
 	"regexp"
 	"slices"
 	"sort"
@@ -10,7 +9,7 @@ import (
 	"strings"
 )
 
-// DNS のレコードの型の番号
+// Numbers of the DNS record types.
 const (
 	typeCNAME  = 5
 	typeSOA    = 6
@@ -21,7 +20,7 @@ const (
 	typeCAA    = 257
 )
 
-// DNSSEC の署名の方式の番号（RFC 8624 の表にあるもの）
+// Numbers of the DNSSEC signing algorithms (the ones in the table of RFC 8624).
 var dnssecAlgs = map[int]string{5: "RSA", 7: "RSA", 8: "RSA", 10: "RSA", 13: "P-256", 14: "P-384", 15: "Ed25519", 16: "Ed448"}
 
 var (
@@ -31,9 +30,7 @@ var (
 	spaceRE  = regexp.MustCompile(`\s+`)
 )
 
-const dnsFailed = "DNS を引けませんでした"
-
-// parents は、name と、その上位の名前を、下から順に並べる。
+// parents lists name and the names above it, from the bottom up.
 func parents(name string, minLabels int) []string {
 	labels := strings.Split(name, ".")
 	var out []string
@@ -49,9 +46,9 @@ func isUnder(name, zone string) bool {
 
 func dnssecAlgLabel(alg int) string {
 	if name, ok := dnssecAlgs[alg]; ok {
-		return fmt.Sprintf("%s（方式 %d）", name, alg)
+		return name + msg.paren(msg.algorithm(alg))
 	}
-	return fmt.Sprintf("方式 %d", alg)
+	return msg.algorithm(alg)
 }
 
 func isDigits(s string) bool {
@@ -71,7 +68,7 @@ type rrsig struct {
 	Signer string
 }
 
-// parseRRSIG は、RRSIG の中身（A 13 2 300 … example.com. …）から、方式の番号と、署名したゾーンを取り出す。
+// parseRRSIG takes the algorithm number and the signing zone out of an RRSIG (A 13 2 300 ... example.com. ...).
 func parseRRSIG(data string) *rrsig {
 	parts := strings.Fields(data)
 	if len(parts) < 8 || !isDigits(parts[1]) {
@@ -81,7 +78,7 @@ func parseRRSIG(data string) *rrsig {
 	return &rrsig{Alg: alg, Signer: dnsName(parts[7])}
 }
 
-// findSignature は、host の答えに付いている署名を探す。見つからなければ nil（署名されていない）。
+// findSignature looks for the signature on the answer for host. nil means there is none (the name is not signed).
 func findSignature(resp *dohResponse, host string) *rrsig {
 	type named struct {
 		name string
@@ -101,7 +98,7 @@ func findSignature(resp *dohResponse, host string) *rrsig {
 		}
 	}
 	if len(sigs) == 0 {
-		// 答えが空のとき（A レコードがない名前など）は、Authority に付いた署名を見る。
+		// When the answer is empty (a name without an A record, for one), the signature in the Authority section is used.
 		for _, rr := range resp.Authority {
 			if rr.Type == typeRRSIG {
 				if sig := parseRRSIG(rr.Data); sig != nil && sig.Signer != "" && isUnder(host, sig.Signer) {
@@ -113,7 +110,7 @@ func findSignature(resp *dohResponse, host string) *rrsig {
 	return nil
 }
 
-// parseDNSKEYAlg は、DNSKEY の中身（257 3 13 …）から、方式の番号を取り出す。読めなければ -1。
+// parseDNSKEYAlg takes the algorithm number out of a DNSKEY (257 3 13 ...). It returns -1 when it cannot be read.
 func parseDNSKEYAlg(data string) int {
 	parts := strings.Fields(data)
 	if len(parts) < 3 || !isDigits(parts[2]) {
@@ -123,7 +120,7 @@ func parseDNSKEYAlg(data string) int {
 	return alg
 }
 
-// zoneAlgs は、ゾーンの DNSKEY から、署名の方式の番号を集める。その名前がゾーンでなければ空。
+// zoneAlgs collects the signing algorithm numbers from the DNSKEYs of a zone. It is empty when the name is not a zone.
 func zoneAlgs(query queryFunc, zone string) []int {
 	var algs []int
 	resp := query(zone, "DNSKEY", false)
@@ -141,16 +138,17 @@ func zoneAlgs(query queryFunc, zone string) []int {
 	return algs
 }
 
-// checkDNSSEC は、host の答えが DNSSEC で署名されているかと、上位のゾーンまでの署名の方式を調べる。
+// checkDNSSEC checks whether the answer for host is signed with DNSSEC, and which signing
+// algorithms the zone and the zones above it use.
 func checkDNSSEC(query queryFunc, host string) DNSSEC {
 	result := DNSSEC{Zones: []Zone{}}
 	resp := query(host, "A", true)
 	if resp == nil {
-		result.Error = dnsFailed
+		result.Error = msg.dnsFailed
 		return result
 	}
 	if resp.Status == 3 {
-		result.Error = "この名前は DNS にありません"
+		result.Error = msg.noSuchName
 		return result
 	}
 	signed := false
@@ -172,19 +170,19 @@ func checkDNSSEC(query queryFunc, host string) DNSSEC {
 			for i, a := range algs {
 				labels[i] = dnssecAlgLabel(a)
 			}
-			result.Zones = append(result.Zones, Zone{Zone: zone, Algs: algs, Label: strings.Join(labels, " と "),
+			result.Zones = append(result.Zones, Zone{Zone: zone, Algs: algs, Label: strings.Join(labels, msg.and),
 				P256: slices.Contains(algs, 13)})
 		}
 	}
 	return result
 }
 
-// parseCAA は、CAA の中身（0 issue "pki.goog"）から、タグと値を取り出す。
+// parseCAA takes the tag and the value out of a CAA record (0 issue "pki.goog").
 func parseCAA(data string) (tag, value string, ok bool) {
 	if m := caaRE.FindStringSubmatch(data); m != nil {
 		return strings.ToLower(m[1]), strings.TrimSpace(m[2]), true
 	}
-	if m := caaHexRE.FindStringSubmatch(data); m != nil { // 型を知らないサーバーは、16 進のまま返す
+	if m := caaHexRE.FindStringSubmatch(data); m != nil { // a server that does not know the type returns it in hex
 		raw, err := hex.DecodeString(spaceRE.ReplaceAllString(m[1], ""))
 		if err != nil {
 			return "", "", false
@@ -197,13 +195,14 @@ func parseCAA(data string) (tag, value string, ok bool) {
 	return "", "", false
 }
 
-// checkCAA は、証明書を出してよい認証局の指定（CAA）を、host から上位の名前へ順に探す。
+// checkCAA looks for the setting that says which CAs may issue certificates (CAA), at host
+// first and then at the names above it.
 func checkCAA(query queryFunc, host string) CAA {
 	result := CAA{Issue: []string{}, IssueWild: []string{}}
 	for _, name := range parents(host, 2) {
 		resp := query(name, "CAA", false)
 		if resp == nil {
-			result.Error = dnsFailed
+			result.Error = msg.dnsFailed
 			return result
 		}
 		found := false
@@ -216,7 +215,7 @@ func checkCAA(query queryFunc, host string) CAA {
 				continue
 			}
 			found = true
-			value, _, _ = strings.Cut(value, ";") // 認証局の名前のあとの「; 条件」は落とす
+			value, _, _ = strings.Cut(value, ";") // the "; parameters" after the CA's name are dropped
 			value = strings.TrimSpace(value)
 			switch {
 			case tag == "issue" && !slices.Contains(result.Issue, value):
@@ -233,7 +232,7 @@ func checkCAA(query queryFunc, host string) CAA {
 	return result
 }
 
-// parseHTTPSALPN は、HTTPS レコードの中身（1 . alpn=h3,h2 …）から、alpn の一覧を取り出す。
+// parseHTTPSALPN takes the alpn list out of an HTTPS record (1 . alpn=h3,h2 ...).
 func parseHTTPSALPN(data string) []string {
 	m := alpnRE.FindStringSubmatch(data)
 	if m == nil {
@@ -248,12 +247,12 @@ func parseHTTPSALPN(data string) []string {
 	return out
 }
 
-// checkHTTPSRecord は、HTTPS レコードで、HTTP/3 を案内しているかを調べる。
+// checkHTTPSRecord checks whether the HTTPS record advertises HTTP/3.
 func checkHTTPSRecord(query queryFunc, host string) HTTPSRecord {
 	result := HTTPSRecord{ALPN: []string{}}
 	resp := query(host, "HTTPS", false)
 	if resp == nil {
-		result.Error = dnsFailed
+		result.Error = msg.dnsFailed
 		return result
 	}
 	for _, rr := range resp.Answer {
@@ -277,7 +276,7 @@ func checkDNS(query queryFunc, host string) *DNSResult {
 	return &DNSResult{DNSSEC: checkDNSSEC(query, host), CAA: checkCAA(query, host), HTTPS: checkHTTPSRecord(query, host)}
 }
 
-// zoneApex は、host が入っているゾーンのいちばん上の名前を、SOA をたどって探す。見つからなければ空。
+// zoneApex finds the top name of the zone that host is in, by following SOA records. It is empty when none is found.
 func zoneApex(query queryFunc, host string) string {
 	for _, name := range parents(host, 1) {
 		resp := query(name, "SOA", false)
@@ -293,7 +292,7 @@ func zoneApex(query queryFunc, host string) string {
 				hasCNAME = true
 			}
 		}
-		// CNAME の先のゾーンの SOA は、この名前のゾーンではないので使わない。
+		// The SOA of the zone a CNAME points to is not the zone of this name, so it is not used.
 		if !hasCNAME {
 			for _, rr := range resp.Authority {
 				if rr.Type == typeSOA && rr.Name != "" && isUnder(name, rr.Name) {
@@ -319,7 +318,7 @@ func parseMX(data string) (mxRecord, bool) {
 	return mxRecord{Priority: priority, Name: dnsName(parts[1])}, true
 }
 
-// lookupMX は、メールを受けるサーバー（MX）を、優先度の順に並べる。DNS を引けなければ ok が false。
+// lookupMX lists the servers that receive mail (MX) in order of priority. ok is false when the DNS lookup fails.
 func lookupMX(query queryFunc, domain string) (records []mxRecord, ok bool) {
 	resp := query(domain, "MX", false)
 	if resp == nil {

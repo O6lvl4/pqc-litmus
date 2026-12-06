@@ -17,13 +17,15 @@ const (
 	httpBodyLimit = 256 * 1024
 )
 
-// getFunc は https の URL を 1 つ取ってくる。返すのは（HTTP の状態、本文、うまくいかなかった理由）。
+// getFunc fetches one https URL. It returns the HTTP status, the body, and the reason when it
+// did not work. The reason is only tested for being empty and is never shown to the user,
+// so it is not in the message catalog.
 type getFunc func(rawURL string, timeout time.Duration, limit int64, accept string) (int, []byte, string)
 
-// httpGet は https だけを相手にする。転送には 3 回まで、https の行き先にだけ付いていく。
+// httpGet talks to https only. It follows up to three redirects, and only to https destinations.
 func httpGet(rawURL string, timeout time.Duration, limit int64, accept string) (int, []byte, string) {
 	if !strings.HasPrefix(strings.ToLower(rawURL), "https://") {
-		return 0, nil, "https ではない"
+		return 0, nil, "not https"
 	}
 	client := &http.Client{
 		Timeout: timeout,
@@ -36,13 +38,13 @@ func httpGet(rawURL string, timeout time.Duration, limit int64, accept string) (
 	}
 	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
 	if err != nil {
-		return 0, nil, "つながりませんでした"
+		return 0, nil, "could not connect"
 	}
 	req.Header.Set("Accept", accept)
 	req.Header.Set("User-Agent", userAgent)
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, nil, "つながりませんでした"
+		return 0, nil, "could not connect"
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -50,15 +52,15 @@ func httpGet(rawURL string, timeout time.Duration, limit int64, accept string) (
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return 0, nil, "つながりませんでした"
+		return 0, nil, "could not connect"
 	}
 	if int64(len(body)) > limit {
-		return resp.StatusCode, nil, "大きすぎる"
+		return resp.StatusCode, nil, "too large"
 	}
 	return resp.StatusCode, body, ""
 }
 
-// loadJSON は本文を JSON として読む。読めなければ nil。
+// loadJSON reads the body as JSON. nil means it could not be read.
 func loadJSON(body []byte) any {
 	var v any
 	if json.Unmarshal(body, &v) != nil {
@@ -67,7 +69,7 @@ func loadJSON(body []byte) any {
 	return v
 }
 
-// dohResponse は DNS over HTTPS（JSON の形）の答え。
+// dohResponse is an answer from DNS over HTTPS (in its JSON form).
 type dohResponse struct {
 	Status    int
 	AD        bool
@@ -81,7 +83,7 @@ type dnsRecord struct {
 	Data string
 }
 
-// queryFunc は DNS を 1 回引く。うまくいかなければ nil。do を付けると、DNSSEC の署名も一緒に受け取る。
+// queryFunc does one DNS lookup. nil means it failed. With do set, the DNSSEC signatures come with the answer.
 type queryFunc func(name, rtype string, do bool) *dohResponse
 
 func dohQuery(get getFunc, doh, name, rtype string, do bool, timeout time.Duration) *dohResponse {
@@ -100,7 +102,7 @@ func dohQuery(get getFunc, doh, name, rtype string, do bool, timeout time.Durati
 	return parseDoH(body)
 }
 
-// parseDoH は DoH の答えを読む。リゾルバーによって、名前の末尾の点や、値の書き方が少しずつ違う。
+// parseDoH reads a DoH answer. Resolvers differ a little in the dot at the end of a name and in how they write values.
 func parseDoH(body []byte) *dohResponse {
 	obj, ok := loadJSON(body).(map[string]any)
 	if !ok {
@@ -136,7 +138,7 @@ func parseDoH(body []byte) *dohResponse {
 	return resp
 }
 
-// dnsName は、DNS の名前を、末尾の点を取って小文字にそろえる。
+// dnsName brings a DNS name to one form: without the dot at the end, in lower case.
 func dnsName(v any) string {
 	s, _ := v.(string)
 	return strings.ToLower(strings.TrimRight(strings.TrimSpace(s), "."))

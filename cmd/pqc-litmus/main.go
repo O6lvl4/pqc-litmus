@@ -1,10 +1,13 @@
-// pqc-litmus は、サイトの証明書と鍵交換を調べて、日付の決まった変更に当てはまるかを出す。
+// pqc-litmus checks a site's certificate and key exchange, and says whether the change with
+// a set date applies to it.
 //
-// 日付が決まっているのは、Chrome が 2027年3月15日から、P-256 の鍵を使う認証局を信頼しない予定だという
-// 変更だけ。きっかけは、米政府の 3 つの機関が 2026年12月2日に出した共同声明。
+// Only one change has a date: Chrome plans to stop trusting certificate authorities that use
+// P-256 keys from March 15, 2027. It followed a joint statement that three U.S. government
+// agencies issued on December 2, 2026.
 //
-// openssl などの外のコマンドは使わない。TLS は Go の標準ライブラリ（crypto/tls）でつなぐ。
-// --dns と --mail は DNS over HTTPS のサーバーに、--ct は crt.sh に、調べる名前を送る。
+// No outside command such as openssl is used. TLS goes through Go's standard library
+// (crypto/tls). --dns and --mail send the names being checked to a DNS over HTTPS server,
+// and --ct sends them to crt.sh.
 package main
 
 import (
@@ -25,42 +28,8 @@ import (
 	"unicode/utf16"
 )
 
-// version は、配るときに -ldflags "-X main.version=v0.1.0" で入れる。
+// version is set when a release is built, with -ldflags "-X main.version=v0.2.0".
 var version = ""
-
-const usageText = `使い方: pqc-litmus [指定] サイトのアドレス...
-
-サイトの証明書と鍵交換を調べて、日付の決まった変更（Chrome が 2027年3月15日から、
-P-256 の鍵を使う認証局を信頼しない予定）に当てはまるかを出す。
-
-  pqc-litmus example.com www.example.co.jp
-  pqc-litmus -f domains.txt --markdown
-  pqc-litmus -f domains.txt --markdown --save-json report.json
-
-アドレスは example.com や https://example.com/ の形で渡す。
-
-指定:
-  -f, --file PATH     サイトのアドレスを 1 行に 1 つ書いたファイル（# より後ろは読まない）
-  --json              JSON で出す
-  --markdown          Markdown の表で出す
-  --save-json PATH    画面に出すのとは別に、JSON をファイルに保存する
-  --timeout 秒        1 サイトあたりの待ち時間（既定は 20）
-  --strict            当てはまるサイトが 1 つでもあれば、終了コードを 2 にする
-  --version           バージョンを出す
-
-Web の証明書のほかの経路（どれにも、日付の決まった期限はない）:
-  --dns               DNSSEC の署名の方式、CAA の指定、HTTPS レコードを調べる
-  --mail              メールを受けるサーバー（MX）の証明書と鍵交換を、25番ポートで調べる
-  --ssh               SSH のサーバーが申し出ている鍵交換と、サーバーの鍵を調べる
-  --http3             HTTP/3 の鍵交換を調べる
-  --keys              サイトが公開している署名用の鍵（JWKS）を調べる
-  --all               --dns --mail --ssh --http3 --keys をまとめて指定する
-  --starttls 種類     渡したアドレスを、メールのサーバーとして STARTTLS でつないで調べる（smtp、imap、pop3）
-  --ssh-port PORT     SSH のポート（既定は 22）
-  --doh URL           DNS を引くのに使う DNS over HTTPS のサーバー（既定は ` + dohDefault + `）
-  --ct                渡したドメインの証明書の発行記録（CT ログ）を crt.sh で引いて、名前と認証局を一覧にする
-  --names-only        --ct のときに、見つかった名前だけを 1 行に 1 つ出す
-`
 
 type options struct {
 	hosts     []string
@@ -70,6 +39,8 @@ type options struct {
 	saveJSON  string
 	timeout   int
 	strict    bool
+	lang      string
+	langGiven bool
 	dns       bool
 	mail      bool
 	ssh       bool
@@ -84,12 +55,13 @@ type options struct {
 	version   bool
 }
 
-// usageError は、指定のしかたが違うときのもの。終了コードは 2。
+// usageError is for options given the wrong way. The exit code is 2.
 type usageError string
 
 func (e usageError) Error() string { return string(e) }
 
-// flagError は、指定を読めなかった理由を、日本語の文にする。
+// flagError says why the options could not be read, in the user's language.
+// The flag package only has English sentences, so its error is recognized by how it starts.
 func flagError(err error) usageError {
 	dashed := func(name string) string {
 		if len(name) == 1 {
@@ -97,17 +69,17 @@ func flagError(err error) usageError {
 		}
 		return "--" + name
 	}
-	msg := err.Error()
-	if name, ok := strings.CutPrefix(msg, "flag provided but not defined: -"); ok {
-		return usageError(fmt.Sprintf("知らない指定です（%s）", dashed(name)))
+	text := err.Error()
+	if name, ok := strings.CutPrefix(text, "flag provided but not defined: -"); ok {
+		return usageError(msg.unknownOption + msg.paren(dashed(name)))
 	}
-	if name, ok := strings.CutPrefix(msg, "flag needs an argument: -"); ok {
-		return usageError(fmt.Sprintf("値が要ります（%s）", dashed(name)))
+	if name, ok := strings.CutPrefix(text, "flag needs an argument: -"); ok {
+		return usageError(msg.needsValue + msg.paren(dashed(name)))
 	}
-	return usageError(fmt.Sprintf("指定を読めませんでした（%s）", msg))
+	return usageError(msg.badOptions + msg.paren(text))
 }
 
-// parseArgs は、指定とアドレスを読む。アドレスは、指定の前にも後ろにも置ける。
+// parseArgs reads the options and the addresses. An address may come before or after an option.
 func parseArgs(args []string) (*options, error) {
 	o := &options{}
 	fs := flag.NewFlagSet("pqc-litmus", flag.ContinueOnError)
@@ -119,6 +91,11 @@ func parseArgs(args []string) (*options, error) {
 	fs.StringVar(&o.saveJSON, "save-json", "", "")
 	fs.IntVar(&o.timeout, "timeout", 20, "")
 	fs.BoolVar(&o.strict, "strict", false, "")
+	// run has already chosen the language (see langArg). Here the value is only kept, to be checked below.
+	fs.Func("lang", "", func(value string) error {
+		o.lang, o.langGiven = value, true
+		return nil
+	})
 	fs.BoolVar(&o.dns, "dns", false, "")
 	fs.BoolVar(&o.mail, "mail", false, "")
 	fs.BoolVar(&o.ssh, "ssh", false, "")
@@ -131,7 +108,7 @@ func parseArgs(args []string) (*options, error) {
 	fs.BoolVar(&o.ct, "ct", false, "")
 	fs.BoolVar(&o.namesOnly, "names-only", false, "")
 	fs.BoolVar(&o.version, "version", false, "")
-	// 「--」より後ろは、ハイフンで始まっていてもアドレスとして読む。
+	// Whatever follows "--" is read as an address, even if it starts with a hyphen.
 	var rest []string
 	if i := slices.Index(args, "--"); i >= 0 {
 		args, rest = args[:i], args[i+1:]
@@ -159,25 +136,27 @@ func parseArgs(args []string) (*options, error) {
 	}
 	if o.starttls != "" {
 		if _, ok := starttlsPorts[o.starttls]; !ok {
-			return nil, usageError("--starttls には smtp、imap、pop3 のどれかを渡してください")
+			return nil, usageError(msg.starttlsValue)
 		}
 	}
 	switch {
+	case o.langGiven && langOf(o.lang) == "":
+		return nil, usageError(msg.langValue)
 	case o.namesOnly && !o.ct:
-		return nil, usageError("--names-only は --ct と一緒に使います")
+		return nil, usageError(msg.namesOnlyNeedsCT)
 	case o.ct && len(o.routes()) > 0:
-		return nil, usageError("--ct は、ほかの経路の指定と一緒には使えません")
+		return nil, usageError(msg.ctAlone)
 	case !strings.HasPrefix(strings.ToLower(o.doh), "https://"):
-		return nil, usageError("--doh には https:// で始まる URL を渡してください")
+		return nil, usageError(msg.dohValue)
 	case o.sshPort <= 0 || o.sshPort >= 65536:
-		return nil, usageError("--ssh-port には 1 から 65535 の数を渡してください")
+		return nil, usageError(msg.sshPortValue)
 	case len(o.hosts) == 0 && o.file == "":
-		return nil, usageError("サイトのアドレスを渡してください")
+		return nil, usageError(msg.noAddress)
 	}
 	return o, nil
 }
 
-// routes は、Web の証明書のほかに調べる経路の名前を返す。
+// routes returns the names of the routes that are checked besides the web certificate.
 func (o *options) routes() []string {
 	var routes []string
 	for _, r := range []struct {
@@ -191,7 +170,7 @@ func (o *options) routes() []string {
 	return routes
 }
 
-// readHosts は、渡されたアドレスと、ファイルに書かれたアドレスを合わせる。
+// readHosts puts the addresses given as arguments and the ones written in the file together.
 func readHosts(o *options) ([]string, error) {
 	items := slices.Clone(o.hosts)
 	if o.file == "" {
@@ -210,8 +189,8 @@ func readHosts(o *options) ([]string, error) {
 	return items, nil
 }
 
-// decodeText は、ファイルの中身を文字列にする。Windows で作ったファイルは、先頭に BOM が付いていたり
-// （メモ帳）、UTF-16 だったり（PowerShell の > や Out-File）する。BOM がなければ UTF-8 として読む。
+// decodeText turns the contents of a file into a string. A file made on Windows may start
+// with a BOM (Notepad) or be UTF-16 (PowerShell's > and Out-File). Without a BOM it is read as UTF-8.
 func decodeText(raw []byte) string {
 	switch {
 	case bytes.HasPrefix(raw, []byte{0xEF, 0xBB, 0xBF}):
@@ -251,31 +230,33 @@ func saveReport(report *Report, path string) error {
 	return writeJSON(f, report)
 }
 
-// toolLabel は、結果の「使ったもの」に出す名前。
+// toolLabel is the name the results show as what they were checked with.
 func toolLabel() string {
+	name := "pqc-litmus"
 	v := version
 	if v == "" {
-		// go install …@v0.1.0 で入れたときは、ここにバージョンが入っている。手元でビルドしたものには付けない。
+		// "go install ...@v0.2.0" leaves the version here. A build made by hand gets no version.
 		if info, ok := debug.ReadBuildInfo(); ok && strings.HasPrefix(info.Main.Version, "v") &&
 			!strings.HasPrefix(info.Main.Version, "v0.0.0-") && !strings.Contains(info.Main.Version, "+dirty") {
 			v = info.Main.Version
 		}
 	}
-	goVersion := "Go " + strings.TrimPrefix(runtime.Version(), "go")
-	if v == "" {
-		return fmt.Sprintf("pqc-litmus（%s）", goVersion)
+	if v != "" {
+		name += " " + v
 	}
-	return fmt.Sprintf("pqc-litmus %s（%s）", v, goVersion)
+	return name + msg.paren("Go "+strings.TrimPrefix(runtime.Version(), "go"))
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
+	// The language comes first: the usage text and every error below are written in it.
+	msg = newCatalog(chooseLang(langArg(args), os.Getenv, systemLocale))
 	o, err := parseArgs(args)
 	if errors.Is(err, flag.ErrHelp) {
-		fmt.Fprint(stdout, usageText)
+		fmt.Fprint(stdout, msg.usage)
 		return 0
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "pqc-litmus: %v\n使い方は pqc-litmus --help で見られます。\n", err)
+		fmt.Fprintf(stderr, "pqc-litmus: %v\n%s\n", err, msg.seeHelp)
 		return 2
 	}
 	if o.version {
@@ -284,7 +265,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	items, err := readHosts(o)
 	if err != nil {
-		fmt.Fprintf(stderr, "pqc-litmus: ファイルを読めませんでした（%v）\n", err)
+		fmt.Fprintf(stderr, "pqc-litmus: %s\n", msg.cannotReadFile+msg.paren(err.Error()))
 		return 1
 	}
 
@@ -293,13 +274,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 	report := &Report{
 		CheckedAt:  time.Now().UTC().Format("2006-01-02T15:04:05Z"),
 		Tool:       toolLabel(),
-		ToolCanPQ:  true, // どのマシンでも X25519MLKEM768 を申し出る
+		ToolCanPQ:  true, // X25519MLKEM768 is offered on every machine
 		ChromeDate: chromeDate,
 		Sites:      []*Site{},
 	}
 	save := func() bool {
 		if err := saveReport(report, o.saveJSON); err != nil {
-			fmt.Fprintf(stderr, "pqc-litmus: JSON を保存できませんでした（%v）\n", err)
+			fmt.Fprintf(stderr, "pqc-litmus: %s\n", msg.cannotSaveJSON+msg.paren(err.Error()))
 			return false
 		}
 		return true
@@ -314,7 +295,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			if domain, _, ok := parseHost(item, 443); ok {
 				results = append(results, checker.check(domain, max(timeout, 60*time.Second)))
 			} else {
-				results = append(results, CTResult{Domain: item, Names: []CTName{}, Issuers: []CTIssuer{}, Error: "アドレスとして読めませんでした"})
+				results = append(results, CTResult{Domain: item, Names: []CTName{}, Issuers: []CTIssuer{}, Error: msg.badAddress})
 			}
 			failed = failed || results[len(results)-1].Error != ""
 		}
@@ -329,7 +310,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			printCTNames(out, report)
 			for _, c := range results {
 				if c.Error != "" {
-					fmt.Fprintf(stderr, "%s：%s\n", c.Domain, c.Error)
+					fmt.Fprintln(stderr, msg.nameError(c.Domain, c.Error))
 				}
 			}
 		case o.markdown:
@@ -343,7 +324,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	short := min(timeout, 8*time.Second) // DNS、SSH、HTTP/3、署名用の鍵は、短い待ち時間で切る
+	short := min(timeout, 8*time.Second) // DNS, SSH, HTTP/3 and the signing keys get a shorter wait
 	query := func(name, rtype string, do bool) *dohResponse {
 		return dohQuery(httpGet, o.doh, name, rtype, do, short)
 	}
@@ -355,7 +336,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		host, port, ok := parseHost(item, defaultPort)
 		if !ok {
-			report.Sites = append(report.Sites, emptySite(item, 443, "アドレスとして読めませんでした"))
+			report.Sites = append(report.Sites, emptySite(item, 443, msg.badAddress))
 			continue
 		}
 		site := checkSite(host, port, timeout, o.starttls)
@@ -399,7 +380,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		printText(out, report)
 	}
 
-	// 終了コードを 2 にするのは、日付の決まった変更（Web の証明書）に当てはまるときだけ。
+	// Only the change with a set date (the web certificate) makes the exit code 2.
 	if o.strict {
 		for _, s := range report.Sites {
 			if s.Verdict.CA == "hit" && s.StartTLS == "" {

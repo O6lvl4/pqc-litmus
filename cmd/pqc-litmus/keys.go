@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// cut は、文字列を n 文字までに切る。
+// cut shortens a string to at most n characters.
 func cut(s string, n int) string {
 	if r := []rune(s); len(r) > n {
 		return string(r[:n])
@@ -18,7 +18,7 @@ func cut(s string, n int) string {
 	return s
 }
 
-// jwkInfo は、JWKS の鍵 1 つから、鍵の種類を取り出す。
+// jwkInfo takes the kind of key out of one key of a JWKS.
 func jwkInfo(key map[string]any) JWK {
 	text := func(name string) string {
 		s, _ := key[name].(string)
@@ -34,9 +34,9 @@ func jwkInfo(key map[string]any) JWK {
 	case k.Kty == "EC" && k.Crv != "":
 		k.Label = k.Crv
 	case k.Kty == "EC":
-		k.Label = "楕円曲線（種類はわからない）"
+		k.Label = msg.ecUnknown
 	case k.Kty == "RSA" && k.Bits > 0:
-		k.Label = fmt.Sprintf("RSA %d ビット", k.Bits)
+		k.Label = msg.rsaBits(k.Bits)
 	case k.Kty == "RSA":
 		k.Label = "RSA"
 	case k.Crv != "":
@@ -44,13 +44,13 @@ func jwkInfo(key map[string]any) JWK {
 	case k.Kty != "":
 		k.Label = k.Kty
 	default:
-		k.Label = "わからない"
+		k.Label = msg.unknown
 	}
 	k.P256 = (k.Kty == "EC" && k.Crv == "P-256") || k.Alg == "ES256"
 	return k
 }
 
-// parseJWKS は、JWKS（鍵の一覧）を読む。JWKS の形でなければ ok が false。
+// parseJWKS reads a JWKS (a list of keys). ok is false when it does not have the shape of a JWKS.
 func parseJWKS(v any) (keys []JWK, ok bool) {
 	obj, _ := v.(map[string]any)
 	list, isList := obj["keys"].([]any)
@@ -69,7 +69,7 @@ func parseJWKS(v any) (keys []JWK, ok bool) {
 	return keys, true
 }
 
-// checkKeys は、サイトが決まった場所で公開している署名用の鍵（JWKS）を読む。
+// checkKeys reads the signing keys a site publishes at the standard places (JWKS).
 func checkKeys(host string, port int, timeout time.Duration, get getFunc) *KeysResult {
 	result := &KeysResult{SigningAlgs: []string{}, Sources: []KeySource{}}
 	base := "https://" + host
@@ -116,7 +116,7 @@ func checkKeys(host string, port int, timeout time.Duration, get getFunc) *KeysR
 	}
 	result.Found = len(result.Sources) > 0
 	if !reached {
-		result.Error = "つながりませんでした"
+		result.Error = msg.noConnection
 	}
 	return result
 }

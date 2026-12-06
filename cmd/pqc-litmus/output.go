@@ -7,23 +7,15 @@ import (
 	"strings"
 )
 
-var caText = map[string]string{"hit": "当てはまる", "clear": "当てはまらない", "unknown": "わからない"}
-
-var http3Text = map[string]string{
-	"pq":        "X25519MLKEM768",
-	"classical": "従来の方式だけ（X25519MLKEM768 にはならない。期限は決まっていない）",
-	"none":      "HTTP/3 では返事がない",
-	"failed":    "HTTP/3 ではつながらなかった",
-}
-
-// isWide は、全角として 2 文字ぶんの幅を取る文字かどうか。
+// isWide reports whether a character takes the width of two columns, as Japanese characters do.
 func isWide(r rune) bool {
 	return (r >= 0x1100 && r <= 0x115F) || (r >= 0x2E80 && r <= 0xA4CF) || (r >= 0xAC00 && r <= 0xD7A3) ||
 		(r >= 0xF900 && r <= 0xFAFF) || (r >= 0xFE30 && r <= 0xFE4F) || (r >= 0xFF00 && r <= 0xFF60) ||
 		(r >= 0xFFE0 && r <= 0xFFE6)
 }
 
-// label は、行の見出しを、全角を 2 文字ぶんと数えて、ほかの行と同じ幅にそろえる。
+// label pads the heading of a line so that the values of all lines start in the same column.
+// The width is counted as it shows on screen, so a wide character counts as two.
 func label(text string, indent int) string {
 	width := 0
 	for _, r := range text {
@@ -33,12 +25,12 @@ func label(text string, indent int) string {
 			width++
 		}
 	}
-	return strings.Repeat(" ", indent) + text + strings.Repeat(" ", max(2, 22-width))
+	return strings.Repeat(" ", indent) + text + strings.Repeat(" ", max(2, msg.labelWidth-width))
 }
 
 func kexText(site *Site) string {
 	if site.Kex == nil {
-		return "わからない"
+		return msg.unknown
 	}
 	return site.Kex.Name
 }
@@ -52,7 +44,7 @@ func hostText(site *Site) string {
 
 func issuerOf(site *Site) Issuer {
 	if site.Issuer == nil {
-		return Issuer{Name: "わからない", Key: "わからない"}
+		return Issuer{Name: msg.unknown, Key: msg.unknown}
 	}
 	return *site.Issuer
 }
@@ -62,124 +54,125 @@ func dateOf(notAfter string) string {
 		return notAfter[:10]
 	}
 	if notAfter == "" {
-		return "わからない"
+		return msg.unknown
 	}
 	return notAfter
 }
 
 type tlsText struct{ CA, Leaf, Kex, NotAfter string }
 
-// tlsParts は、Web ではない TLS の相手（メールのサーバーなど）の結果を、項目ごとの文にする。
+// tlsParts words the result of a TLS peer that is not a web site (a mail server, for one), item by item.
 //
-// 日付が決まっているのは Web の証明書だけなので、P-256 や従来の鍵交換には「期限は決まっていない」と添える。
+// Only the web certificate has a date, so P-256 and classical key exchange are marked
+// "no deadline is set" here.
 func tlsParts(site *Site) tlsText {
 	v, issuer := site.Verdict, issuerOf(site)
-	ca := fmt.Sprintf("%s（鍵は %s", issuer.Name, issuer.Key)
+	notes := []string{msg.keyIs(issuer.Key)}
 	if issuer.Inferred {
-		ca += "。署名から推定"
+		notes = append(notes, msg.inferred)
 	}
 	if v.CA == "hit" {
 		if !slices.Contains(site.P256CAs, issuer.Name) {
-			ca += fmt.Sprintf("。上位の認証局（%s）の鍵が P-256", strings.Join(site.P256CAs, "、"))
+			notes = append(notes, msg.p256AboveOther(msg.list(site.P256CAs)))
 		}
-		ca += "。期限は決まっていない"
+		notes = append(notes, msg.noDeadlineSet)
 	}
 	leaf := site.Leaf.Key
 	if v.Leaf == "advise" {
-		leaf += "（期限は決まっていない）"
+		leaf += msg.paren(msg.noDeadlineSet)
 	}
 	kex := kexText(site)
 	if v.Kex == "advise" {
-		kex += "（従来の方式。期限は決まっていない）"
+		kex += msg.paren(msg.classical, msg.noDeadlineSet)
 	}
-	return tlsText{CA: ca + "）", Leaf: leaf, Kex: kex, NotAfter: dateOf(site.Leaf.NotAfter)}
+	return tlsText{CA: issuer.Name + msg.paren(notes...), Leaf: leaf, Kex: kex, NotAfter: dateOf(site.Leaf.NotAfter)}
 }
 
 func tlsLines(site *Site, indent int) []string {
 	if site.Error != "" {
-		return []string{strings.Repeat(" ", indent) + fmt.Sprintf("確かめられませんでした（%s）", site.Error)}
+		return []string{strings.Repeat(" ", indent) + msg.notChecked + msg.paren(site.Error)}
 	}
 	p := tlsParts(site)
 	return []string{
-		label("証明書を出した認証局", indent) + p.CA,
-		label("サーバー証明書の鍵", indent) + p.Leaf,
-		label("鍵交換", indent) + p.Kex,
-		label("証明書の有効期限", indent) + p.NotAfter,
+		label(msg.issuer, indent) + p.CA,
+		label(msg.leafKey, indent) + p.Leaf,
+		label(msg.kex, indent) + p.Kex,
+		label(msg.expires, indent) + p.NotAfter,
 	}
 }
 
 func dnssecText(d DNSSEC) string {
 	if d.Error != "" {
-		return fmt.Sprintf("わからない（%s）", d.Error)
+		return msg.unknown + msg.paren(d.Error)
 	}
 	if d.Signed == nil || !*d.Signed {
-		return "使っていない"
+		return msg.dnssecUnused
 	}
 	var parts []string
 	p256 := false
 	for i, z := range d.Zones {
 		prefix := ""
 		if i > 0 {
-			prefix = "上位の "
+			prefix = msg.parentZone
 		}
-		parts = append(parts, fmt.Sprintf("%s%s は %s", prefix, z.Zone, z.Label))
+		parts = append(parts, prefix+msg.zoneAlg(z.Zone, z.Label))
 		p256 = p256 || z.P256
 	}
-	text := strings.Join(parts, "、")
+	text := msg.list(parts)
 	if text == "" {
-		text = "使っている（方式はわからない）"
+		text = msg.dnssecNoAlg
 	}
 	if p256 {
-		text += "。P-256 の署名に、期限は決まっていない"
+		text += msg.then + msg.p256Signatures
 	}
 	return text
 }
 
 func caaText(c CAA) string {
 	if c.Error != "" {
-		return fmt.Sprintf("わからない（%s）", c.Error)
+		return msg.unknown + msg.paren(c.Error)
 	}
 	values := func(items []string) string {
 		out := make([]string, len(items))
 		for i, v := range items {
 			out[i] = v
 			if v == "" || v == ";" {
-				out[i] = "発行を許していない"
+				out[i] = msg.caaNoIssue
 			}
 		}
-		return strings.Join(out, "、")
+		return msg.list(out)
 	}
 	var parts []string
 	if len(c.Issue) > 0 {
 		parts = append(parts, values(c.Issue))
 	}
-	if len(c.IssueWild) > 0 && !slices.Equal(c.IssueWild, c.Issue) { // 同じ指定なら、くり返さない
-		parts = append(parts, "ワイルドカードの証明書は "+values(c.IssueWild))
+	if len(c.IssueWild) > 0 && !slices.Equal(c.IssueWild, c.Issue) { // the same setting is not said twice
+		parts = append(parts, msg.caaWildcard(values(c.IssueWild)))
 	}
 	if len(parts) == 0 {
-		return "指定なし"
+		return msg.caaNone
 	}
-	return fmt.Sprintf("%s（%s の指定）", strings.Join(parts, "。"), c.Name)
+	return strings.Join(parts, msg.then) + msg.paren(msg.caaSetOn(c.Name))
 }
 
 func httpsRecordText(h HTTPSRecord) string {
 	switch {
 	case h.Error != "":
-		return fmt.Sprintf("わからない（%s）", h.Error)
+		return msg.unknown + msg.paren(h.Error)
 	case !h.Present:
-		return "なし"
+		return msg.httpsNone
 	case h.H3:
-		return fmt.Sprintf("HTTP/3 を案内している（alpn=%s）", strings.Join(h.ALPN, ","))
+		return msg.httpsH3 + msg.paren("alpn="+strings.Join(h.ALPN, ","))
 	}
-	return "あり（HTTP/3 の案内はない）"
+	return msg.httpsNoH3
 }
 
 func keysText(k *KeysResult) string {
 	if k.Error != "" {
-		return fmt.Sprintf("確かめられませんでした（%s）", k.Error)
+		return msg.notChecked + msg.paren(k.Error)
 	}
 	if !k.Found {
-		return "見つかりませんでした"
+		return msg.notFound
 	}
 	var parts []string
 	for _, src := range k.Sources {
@@ -193,42 +186,38 @@ func keysText(k *KeysResult) string {
 		}
 		kinds := make([]string, len(order))
 		for i, name := range order {
-			space := ""
-			if name == "" || name[len(name)-1] < 128 { // 英数字で終わる名前のあとは、1 文字あける
-				space = " "
-			}
-			kinds[i] = fmt.Sprintf("%s%sが %d 本", name, space, counts[name])
+			kinds[i] = msg.keyCount(name, counts[name])
 		}
-		parts = append(parts, fmt.Sprintf("%s（%s）", strings.Join(kinds, "、"), src.URL))
+		parts = append(parts, msg.list(kinds)+msg.paren(src.URL))
 	}
-	text := strings.Join(parts, "。")
+	text := strings.Join(parts, msg.then)
 	if k.P256 {
-		text += "。P-256 の鍵に、期限は決まっていない"
+		text += msg.then + msg.p256Keys
 	}
 	return text
 }
 
-// sshTexts は、SSH の結果を、鍵交換の文と、サーバーの鍵の文にする。
+// sshTexts words the SSH result as one text for the key exchange and one for the host keys.
 func sshTexts(s *SSHResult) (kex, keys string) {
 	if s.Error != "" {
-		return fmt.Sprintf("確かめられませんでした（%s）", s.Error), ""
+		return msg.notChecked + msg.paren(s.Error), ""
 	}
 	if len(s.PQKex) > 0 {
-		kex = fmt.Sprintf("耐量子暗号との組み合わせを申し出ている（%s）", strings.Join(s.PQKex, "、"))
+		kex = msg.sshOffersPQ + msg.paren(msg.list(s.PQKex))
 	} else {
-		kex = "従来の方式だけを申し出ている（期限は決まっていない）"
+		kex = msg.sshOffersNoPQ + msg.paren(msg.noDeadlineSet)
 	}
 	names := make([]string, len(s.HostKey))
 	for i, k := range s.HostKey {
 		names[i] = k
 		if strings.Contains(k, "nistp256") {
-			names[i] += "（P-256。期限は決まっていない）"
+			names[i] += msg.paren("P-256", msg.noDeadlineSet)
 		}
 	}
 	if len(names) == 0 {
-		return kex, "わからない"
+		return kex, msg.unknown
 	}
-	return kex, strings.Join(names, "、")
+	return kex, msg.list(names)
 }
 
 func mailHead(m *MailResult) string {
@@ -236,37 +225,37 @@ func mailHead(m *MailResult) string {
 	case m.Error != "":
 		return m.Error
 	case m.SameAs != "":
-		return fmt.Sprintf("%s あてのメール（%s のところに出した）", m.Domain, m.SameAs)
+		return msg.mailFor(m.Domain) + msg.paren(msg.mailShownUnder(m.SameAs))
 	case m.Total > done:
-		return fmt.Sprintf("%s あてのメール（サーバーは %d つ。優先度の高い %d つを確かめた）", m.Domain, m.Total, done)
+		return msg.mailFor(m.Domain) + msg.paren(msg.mailServerCount(m.Total), msg.mailCheckedTop(done))
 	}
-	return fmt.Sprintf("%s あてのメール（サーバーは %d つ）", m.Domain, m.Total)
+	return msg.mailFor(m.Domain) + msg.paren(msg.mailServerCount(m.Total))
 }
 
-// extraLines は、ほかの経路の結果を、サイトの下に続ける行にする。
+// extraLines words the results of the other routes as lines that follow the site.
 func extraLines(s *Site) []string {
 	var lines []string
 	if s.DNS != nil {
 		lines = append(lines,
-			label("DNSSEC の署名", 2)+dnssecText(s.DNS.DNSSEC),
-			label("CAA の指定", 2)+caaText(s.DNS.CAA),
-			label("HTTPS レコード", 2)+httpsRecordText(s.DNS.HTTPS))
+			label(msg.dnssec, 2)+dnssecText(s.DNS.DNSSEC),
+			label(msg.caa, 2)+caaText(s.DNS.CAA),
+			label(msg.httpsRecord, 2)+httpsRecordText(s.DNS.HTTPS))
 	}
 	if s.HTTP3 != nil {
-		lines = append(lines, label("HTTP/3 の鍵交換", 2)+http3Text[s.HTTP3.Status])
+		lines = append(lines, label(msg.http3Kex, 2)+msg.http3[s.HTTP3.Status])
 	}
 	if s.Keys != nil {
-		lines = append(lines, label("公開している署名用の鍵", 2)+keysText(s.Keys))
+		lines = append(lines, label(msg.signingKeys, 2)+keysText(s.Keys))
 	}
 	if s.SSH != nil {
 		kex, keys := sshTexts(s.SSH)
-		lines = append(lines, label("SSH の鍵交換", 2)+kex)
+		lines = append(lines, label(msg.sshKex, 2)+kex)
 		if keys != "" {
-			lines = append(lines, label("SSH のサーバーの鍵", 2)+keys)
+			lines = append(lines, label(msg.sshHostKeys, 2)+keys)
 		}
 	}
 	if s.Mail != nil {
-		lines = append(lines, label("メールを受けるサーバー", 2)+mailHead(s.Mail))
+		lines = append(lines, label(msg.mailServers, 2)+mailHead(s.Mail))
 		for _, server := range s.Mail.Servers {
 			lines = append(lines, "    "+server.Host)
 			lines = append(lines, tlsLines(server, 6)...)
@@ -275,18 +264,17 @@ func extraLines(s *Site) []string {
 	return lines
 }
 
-// footnotes は、ほかの経路を調べたときに、結果の最後に添える説明。
+// footnotes are the explanations put under the results when other routes were checked.
 func footnotes(report *Report) []string {
 	if len(report.Routes) == 0 {
 		return nil
 	}
-	notes := []string{"日付が決まっているのは、Web の証明書を出した認証局の鍵が P-256 の場合だけです。" +
-		"ほかの場所の P-256 と、従来の方式の鍵交換には、期限が決まっていません。"}
+	notes := []string{msg.onlyDated}
 	if slices.Contains(report.Routes, "ssh") {
-		notes = append(notes, "SSH の一覧は、サーバーが申し出ている方式です。実際にどれを使うかは、つなぐ側との組み合わせで決まります。")
+		notes = append(notes, msg.sshNote)
 	}
 	if slices.Contains(report.Routes, "dns") || slices.Contains(report.Routes, "mail") {
-		notes = append(notes, fmt.Sprintf("DNS は %s に問い合わせました。", report.DoH))
+		notes = append(notes, msg.dnsAsked(report.DoH))
 	}
 	return notes
 }
@@ -302,51 +290,60 @@ func printText(w io.Writer, report *Report) {
 			continue
 		}
 		v, issuer := s.Verdict, issuerOf(s)
-		caNote := map[string]string{
-			"hit":     "当てはまる。証明書がこのままなら、2027年3月15日から Chrome で警告画面が出る",
-			"clear":   "当てはまらない",
-			"unknown": "わからない",
-		}[v.CA]
-		if v.CA == "hit" && !slices.Contains(s.P256CAs, issuer.Name) {
-			caNote += fmt.Sprintf("（P-256 の鍵を使っているのは上位の認証局：%s）", strings.Join(s.P256CAs, "、"))
+		caNote := msg.verdict[v.CA]
+		if v.CA == "hit" {
+			caNote += msg.then + msg.warningFromDate
+			if !slices.Contains(s.P256CAs, issuer.Name) {
+				caNote += msg.paren(msg.p256Above(msg.list(s.P256CAs)))
+			}
 		}
-		inferred, leafNote, kexNote := "", "", ""
+		keyNotes := []string{msg.keyIs(issuer.Key)}
 		if issuer.Inferred {
-			inferred = "。署名から推定"
+			keyNotes = append(keyNotes, msg.inferred)
 		}
+		leafNote, kexNote := "", ""
 		if v.Leaf == "advise" {
-			leafNote = "（期限なし。Chrome は移すことを強く勧めている）"
+			leafNote = msg.paren(msg.noDeadline, msg.leafAdvice)
 		}
 		if v.Kex == "advise" {
-			kexNote = "（期限なし。Chrome と Mozilla は X25519MLKEM768 を勧めている）"
+			kexNote = msg.paren(msg.noDeadline, msg.kexAdvice)
 		}
-		fmt.Fprintf(w, "%s%s（鍵は %s%s）\n", label("証明書を出した認証局", 2), issuer.Name, issuer.Key, inferred)
-		fmt.Fprintf(w, "%s%s\n", label("2027年3月15日の変更", 2), caNote)
-		fmt.Fprintf(w, "%s%s%s\n", label("サーバー証明書の鍵", 2), s.Leaf.Key, leafNote)
-		fmt.Fprintf(w, "%s%s%s\n", label("鍵交換", 2), kexText(s), kexNote)
-		fmt.Fprintf(w, "%s%s\n", label("証明書の有効期限", 2), dateOf(s.Leaf.NotAfter))
+		fmt.Fprintf(w, "%s%s%s\n", label(msg.issuer, 2), issuer.Name, msg.paren(keyNotes...))
+		fmt.Fprintf(w, "%s%s\n", label(msg.change, 2), caNote)
+		fmt.Fprintf(w, "%s%s%s\n", label(msg.leafKey, 2), s.Leaf.Key, leafNote)
+		fmt.Fprintf(w, "%s%s%s\n", label(msg.kex, 2), kexText(s), kexNote)
+		fmt.Fprintf(w, "%s%s\n", label(msg.expires, 2), dateOf(s.Leaf.NotAfter))
 		for _, line := range extraLines(s) {
 			fmt.Fprintln(w, line)
 		}
 		fmt.Fprintln(w)
 	}
-	fmt.Fprintf(w, "使ったもの：%s\n", report.Tool)
+	fmt.Fprintln(w, msg.checkedWith(report.Tool))
 	for _, note := range footnotes(report) {
 		fmt.Fprintln(w, note)
 	}
 }
 
-// md は、表のセルに入れる文字から、列の区切りと改行を外す。
+// md takes the column separator and the line breaks out of a text that goes into a table cell.
 func md(text string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(text, "|", `\|`), "\n", " ")
 }
 
-// printExtraMarkdown は、ほかの経路の結果を、経路ごとの小さな表で出す。
+// mdHead writes the first row of a Markdown table and the line under it.
+func mdHead(w io.Writer, columns ...string) {
+	fmt.Fprintf(w, "| %s |\n|%s\n", strings.Join(columns, " | "), strings.Repeat(" --- |", len(columns)))
+}
+
+// printExtraMarkdown writes the results of the other routes as one small table per route.
 func printExtraMarkdown(w io.Writer, report *Report) {
 	sites := report.Sites
 	has := func(pick func(*Site) bool) bool { return slices.ContainsFunc(sites, pick) }
+	section := func(title string, columns ...string) {
+		fmt.Fprintf(w, "\n%s\n\n", title)
+		mdHead(w, columns...)
+	}
 	if has(func(s *Site) bool { return s.DNS != nil }) {
-		fmt.Fprint(w, "\nDNS\n\n| サイト | DNSSEC の署名 | CAA の指定 | HTTPS レコード |\n| --- | --- | --- | --- |\n")
+		section("DNS", msg.site, msg.dnssec, msg.caa, msg.httpsRecord)
 		for _, s := range sites {
 			if d := s.DNS; d != nil {
 				fmt.Fprintf(w, "| %s | %s | %s | %s |\n", s.Host, md(dnssecText(d.DNSSEC)), md(caaText(d.CAA)),
@@ -355,15 +352,15 @@ func printExtraMarkdown(w io.Writer, report *Report) {
 		}
 	}
 	if has(func(s *Site) bool { return s.HTTP3 != nil }) {
-		fmt.Fprint(w, "\nHTTP/3\n\n| サイト | HTTP/3 の鍵交換 |\n| --- | --- |\n")
+		section("HTTP/3", msg.site, msg.http3Kex)
 		for _, s := range sites {
 			if s.HTTP3 != nil {
-				fmt.Fprintf(w, "| %s | %s |\n", s.Host, http3Text[s.HTTP3.Status])
+				fmt.Fprintf(w, "| %s | %s |\n", s.Host, msg.http3[s.HTTP3.Status])
 			}
 		}
 	}
 	if has(func(s *Site) bool { return s.Keys != nil }) {
-		fmt.Fprint(w, "\n公開している署名用の鍵\n\n| サイト | 公開している署名用の鍵 |\n| --- | --- |\n")
+		section(msg.signingKeys, msg.site, msg.signingKeys)
 		for _, s := range sites {
 			if s.Keys != nil {
 				fmt.Fprintf(w, "| %s | %s |\n", s.Host, md(keysText(s.Keys)))
@@ -371,7 +368,7 @@ func printExtraMarkdown(w io.Writer, report *Report) {
 		}
 	}
 	if has(func(s *Site) bool { return s.SSH != nil }) {
-		fmt.Fprint(w, "\nSSH\n\n| サイト | SSH の鍵交換 | SSH のサーバーの鍵 |\n| --- | --- | --- |\n")
+		section("SSH", msg.site, msg.sshKex, msg.sshHostKeys)
 		for _, s := range sites {
 			if s.SSH != nil {
 				kex, keys := sshTexts(s.SSH)
@@ -380,7 +377,7 @@ func printExtraMarkdown(w io.Writer, report *Report) {
 		}
 	}
 	if has(func(s *Site) bool { return s.Mail != nil }) {
-		fmt.Fprint(w, "\nメール\n\n| サイト | メールを受けるサーバー | 証明書を出した認証局 | サーバー証明書の鍵 | 鍵交換 |\n| --- | --- | --- | --- | --- |\n")
+		section(msg.mailSection, msg.site, msg.mailServers, msg.issuer, msg.leafKey, msg.kex)
 		for _, s := range sites {
 			m := s.Mail
 			if m == nil {
@@ -391,7 +388,7 @@ func printExtraMarkdown(w io.Writer, report *Report) {
 			}
 			for _, server := range m.Servers {
 				if server.Error != "" {
-					fmt.Fprintf(w, "| %s | %s | 確かめられませんでした（%s） | | |\n", s.Host, server.Host, server.Error)
+					fmt.Fprintf(w, "| %s | %s | %s | | |\n", s.Host, server.Host, msg.notChecked+msg.paren(server.Error))
 				} else {
 					p := tlsParts(server)
 					fmt.Fprintf(w, "| %s | %s | %s | %s | %s |\n", s.Host, server.Host, md(p.CA), md(p.Leaf), md(p.Kex))
@@ -402,85 +399,91 @@ func printExtraMarkdown(w io.Writer, report *Report) {
 }
 
 func printMarkdown(w io.Writer, report *Report) {
-	fmt.Fprintln(w, "| サイト | 証明書を出した認証局 | その認証局の鍵 | サーバー証明書の鍵 | 鍵交換 | 2027年3月15日の変更 |")
-	fmt.Fprintln(w, "| --- | --- | --- | --- | --- | --- |")
+	mdHead(w, msg.site, msg.issuer, msg.issuerKey, msg.leafKey, msg.kex, msg.change)
 	for _, s := range report.Sites {
 		if s.Error != "" {
-			fmt.Fprintf(w, "| %s | 確かめられませんでした（%s） | | | | |\n", s.Host, s.Error)
+			fmt.Fprintf(w, "| %s | %s | | | | |\n", s.Host, msg.notChecked+msg.paren(s.Error))
 			continue
 		}
-		issuer, verdict := issuerOf(s), caText[s.Verdict.CA]
+		issuer, verdict := issuerOf(s), msg.verdict[s.Verdict.CA]
 		if s.StartTLS != "" {
-			verdict = "Web の証明書ではない"
+			verdict = msg.notWebCert
 		}
 		fmt.Fprintf(w, "| %s | %s | %s | %s | %s | %s |\n", s.Host, issuer.Name, issuer.Key, s.Leaf.Key, kexText(s), verdict)
 	}
 	printExtraMarkdown(w, report)
-	fmt.Fprintf(w, "\n確かめた日時：%s　使ったもの：%s\n", report.CheckedAt, report.Tool)
+	fmt.Fprintf(w, "\n%s\n", msg.checkedAt(report.CheckedAt, report.Tool))
 	for _, note := range footnotes(report) {
 		fmt.Fprintf(w, "\n%s\n", note)
 	}
 }
 
+// ctTool names what a --ct result was checked with: this command and crt.sh.
+func ctTool(report *Report) string {
+	return msg.list([]string{report.Tool, "crt.sh"})
+}
+
 func printCTText(w io.Writer, report *Report) {
 	missing := false
 	for _, c := range *report.CT {
-		fmt.Fprintf(w, "%s の証明書の発行記録（crt.sh にある、有効期限内の証明書）\n", c.Domain)
+		fmt.Fprintln(w, msg.ctTitle(c.Domain))
 		if c.Error != "" {
-			fmt.Fprintf(w, "  確かめられませんでした（%s）\n\n", c.Error)
+			fmt.Fprintf(w, "  %s\n\n", msg.notChecked+msg.paren(c.Error))
 			continue
 		}
 		if len(c.Names) == 0 {
-			fmt.Fprint(w, "  見つかりませんでした\n\n")
+			fmt.Fprintf(w, "  %s\n\n", msg.notFound)
 			continue
 		}
-		fmt.Fprintln(w, "  名前と、証明書を出した認証局")
+		fmt.Fprintf(w, "  %s\n", msg.ctNamesHead)
 		for _, n := range c.Names {
-			fmt.Fprintf(w, "    %s  %s\n", n.Name, strings.Join(n.Issuers, "、"))
+			fmt.Fprintf(w, "    %s  %s\n", n.Name, msg.list(n.Issuers))
 		}
-		fmt.Fprintln(w, "  認証局の鍵（証明書に付いた署名から推定）")
+		fmt.Fprintf(w, "  %s\n", msg.ctKeysHead)
 		for _, i := range c.Issuers {
 			note := ""
 			if i.P256 {
-				note = "（期限は決まっていない）"
+				note = msg.paren(msg.noDeadlineSet)
 			}
-			fmt.Fprintf(w, "    %s  %s%s  %d 枚\n", i.Name, i.Key, note, i.Certs)
-			missing = missing || i.Key == "調べられなかった"
+			fmt.Fprintf(w, "    %s  %s%s  %s\n", i.Name, i.Key, note, msg.ctCertCount(i.Certs))
+			missing = missing || i.Key == msg.keyNotLookedUp
 		}
 		fmt.Fprintln(w)
 	}
-	fmt.Fprintf(w, "使ったもの：%s、crt.sh\n", report.Tool)
-	fmt.Fprintln(w, "ここに出るのは発行の記録です。いまサーバーに入っている証明書は、名前を 1 つずつ渡して確かめてください。")
+	fmt.Fprintln(w, msg.checkedWith(ctTool(report)))
+	fmt.Fprintln(w, msg.ctRecordsNote)
 	if missing {
-		fmt.Fprintln(w, "「調べられなかった」は、crt.sh が証明書を返さなかった認証局です。時間をおいて、もう一度試してください。")
+		fmt.Fprintln(w, msg.ctMissingNote)
 	}
 }
 
 func printCTMarkdown(w io.Writer, report *Report) {
 	for _, c := range *report.CT {
-		fmt.Fprintf(w, "%s の証明書の発行記録（crt.sh にある、有効期限内の証明書）\n\n", c.Domain)
+		fmt.Fprintf(w, "%s\n\n", msg.ctTitle(c.Domain))
 		if c.Error != "" || len(c.Names) == 0 {
-			text := "見つかりませんでした"
+			text := msg.notFound
 			if c.Error != "" {
-				text = fmt.Sprintf("確かめられませんでした（%s）", c.Error)
+				text = msg.notChecked + msg.paren(c.Error)
 			}
 			fmt.Fprintf(w, "%s\n\n", text)
 			continue
 		}
-		fmt.Fprint(w, "| 名前 | 証明書を出した認証局 |\n| --- | --- |\n")
+		mdHead(w, msg.ctName, msg.issuer)
 		for _, n := range c.Names {
-			fmt.Fprintf(w, "| %s | %s |\n", strings.ReplaceAll(md(n.Name), "*", `\*`), md(strings.Join(n.Issuers, "、")))
+			fmt.Fprintf(w, "| %s | %s |\n", strings.ReplaceAll(md(n.Name), "*", `\*`), md(msg.list(n.Issuers)))
 		}
-		fmt.Fprint(w, "\n| 認証局 | 鍵（署名から推定） | 枚数 |\n| --- | --- | --- |\n")
+		fmt.Fprintln(w)
+		mdHead(w, msg.ctCA, msg.ctKeyInferred, msg.ctCerts)
 		for _, i := range c.Issuers {
 			fmt.Fprintf(w, "| %s | %s | %d |\n", md(i.Name), i.Key, i.Certs)
 		}
 		fmt.Fprintln(w)
 	}
-	fmt.Fprintf(w, "確かめた日時：%s　使ったもの：%s、crt.sh\n", report.CheckedAt, report.Tool)
+	fmt.Fprintln(w, msg.checkedAt(report.CheckedAt, ctTool(report)))
 }
 
-// printCTNames は、名前だけを 1 行に 1 つ出す。ワイルドカードの名前は、つなぐ相手にならないので # を付ける。
+// printCTNames writes only the names, one per line. A wildcard name is not something to
+// connect to, so it gets a # in front and a list file skips it.
 func printCTNames(w io.Writer, report *Report) {
 	for _, c := range *report.CT {
 		for _, n := range c.Names {

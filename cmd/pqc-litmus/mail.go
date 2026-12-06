@@ -1,17 +1,13 @@
 package main
 
 import (
-	"fmt"
 	"net"
 	"strconv"
 	"strings"
 	"time"
 )
 
-const (
-	mailHostsMax = 3 // 1 つのドメインで確かめるメールサーバーの数
-	mailBlocked  = "つながりませんでした。25番ポートは、家庭や会社の回線では出口でふさがれていることがあります"
-)
+const mailHostsMax = 3 // how many mail servers are checked for one domain
 
 func canConnect(host string, port int, timeout time.Duration) bool {
 	conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, strconv.Itoa(port)), timeout)
@@ -22,13 +18,13 @@ func canConnect(host string, port int, timeout time.Duration) bool {
 	return true
 }
 
-// mailSeen は、もう確かめたドメインと、その結果を出したサイトを覚えておく。
+// mailSeen remembers the domains already checked, and the site their result was shown under.
 type mailSeen map[string]struct {
 	Host  string
 	Total int
 }
 
-// mailChecker は、メールのサーバーにつなぐところを差し替えられるようにしたもの（テストのため）。
+// mailChecker lets the part that connects to a mail server be swapped out (for the tests).
 type mailChecker struct {
 	connect func(host string, port int, timeout time.Duration) bool
 	check   func(host string, port int, timeout time.Duration, starttls string) *Site
@@ -36,13 +32,13 @@ type mailChecker struct {
 
 var defaultMailChecker = mailChecker{connect: canConnect, check: checkSite}
 
-// checkMail は、host のドメインあてのメールを受けるサーバーに、25番ポートの STARTTLS でつないで確かめる。
-// 同じドメインのサイトが続いたときは、つなぎ直さない。
+// checkMail connects to the servers that receive mail for host's domain, with STARTTLS on port 25,
+// and checks them. A later site of the same domain does not make it connect again.
 func (c mailChecker) checkMail(query queryFunc, host string, timeout time.Duration, seen mailSeen) *MailResult {
 	result := &MailResult{Servers: []*Site{}}
 	apex := zoneApex(query, host)
 	if apex == "" || !strings.Contains(apex, ".") {
-		result.Error = "メールのドメインを見つけられませんでした"
+		result.Error = msg.noMailDomain
 		return result
 	}
 	result.Domain = apex
@@ -52,11 +48,11 @@ func (c mailChecker) checkMail(query queryFunc, host string, timeout time.Durati
 	}
 	mx, ok := lookupMX(query, apex)
 	if !ok {
-		result.Error = dnsFailed
+		result.Error = msg.dnsFailed
 		return result
 	}
 	if len(mx) == 0 {
-		result.Error = fmt.Sprintf("メールを受けるサーバーが登録されていません（%s に MX がない）", apex)
+		result.Error = msg.noMX(apex)
 		return result
 	}
 	for _, m := range mx {
@@ -65,7 +61,7 @@ func (c mailChecker) checkMail(query queryFunc, host string, timeout time.Durati
 		}
 	}
 	if result.Total == 0 {
-		result.Error = fmt.Sprintf("メールを受けない設定になっています（%s の MX が「.」）", apex)
+		result.Error = msg.nullMX(apex)
 		return result
 	}
 	short := min(timeout, 8*time.Second)
@@ -75,10 +71,10 @@ func (c mailChecker) checkMail(query queryFunc, host string, timeout time.Durati
 		}
 		var site *Site
 		switch {
-		case !hostRE.MatchString(m.Name): // DNS から来た名前のうち、ホスト名の形でないものにはつながない
-			site = emptySite(m.Name, 25, "サーバーの名前を読めませんでした")
+		case !hostRE.MatchString(m.Name): // a name from DNS that does not look like a host name is not connected to
+			site = emptySite(m.Name, 25, msg.badServerName)
 		case !c.connect(m.Name, 25, short):
-			site = emptySite(m.Name, 25, mailBlocked)
+			site = emptySite(m.Name, 25, msg.mailBlocked)
 		default:
 			site = c.check(m.Name, 25, timeout, "smtp")
 		}

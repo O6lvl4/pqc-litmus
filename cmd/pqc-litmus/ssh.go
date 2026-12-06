@@ -12,22 +12,22 @@ import (
 	"time"
 )
 
-// SSH の鍵交換のうち、耐量子暗号との組み合わせになっているもの
+// The SSH key exchange methods that are post-quantum hybrids.
 var sshPQKex = []string{"mlkem768x25519-sha256", "sntrup761x25519-sha512", "sntrup761x25519-sha512@openssh.com",
 	"mlkem1024nistp384-sha384", "mlkem768nistp256-sha256"}
 
-// SSH の一覧に混ざっている、方式ではない目印
+// Markers that sit in the SSH list among the methods but are not methods.
 var sshMarkers = []string{"ext-info-s", "ext-info-c", "kex-strict-s-v00@openssh.com", "kex-strict-c-v00@openssh.com"}
 
-// errNotSSH は、つながったが、相手が SSH のサーバーではなかったときのもの。
-var errNotSSH = errors.New("SSH のサーバーの返事ではありませんでした")
+// errNotSSH is for a peer that answered but is not an SSH server. The user sees msg.notSSH.
+var errNotSSH = errors.New("not an SSH server")
 
-// parseKexinit は、SSH の KEXINIT から、鍵交換の一覧と、サーバーの鍵の一覧を取り出す。
+// parseKexinit takes the key exchange list and the host key list out of an SSH KEXINIT.
 func parseKexinit(payload []byte) (kex, hostkey []string, ok bool) {
 	if len(payload) < 17 || payload[0] != 20 {
 		return nil, nil, false
 	}
-	pos := 17 // 型の 1 バイトと、乱数の 16 バイトを飛ばす
+	pos := 17 // skip the type byte and the 16 random bytes
 	var lists [2][]string
 	for i := range lists {
 		if pos+4 > len(payload) {
@@ -49,7 +49,7 @@ func parseKexinit(payload []byte) (kex, hostkey []string, ok bool) {
 	return lists[0], lists[1], true
 }
 
-// readSSHKexinit は、SSH のサーバーが最初に平文で送ってくる一覧（KEXINIT）を読む。認証はしない。
+// readSSHKexinit reads the list an SSH server sends first, in plain text (KEXINIT). It does not log in.
 func readSSHKexinit(host string, port int, timeout time.Duration) (banner string, payload []byte, err error) {
 	deadline := time.Now().Add(timeout)
 	dialer := net.Dialer{Deadline: deadline}
@@ -60,7 +60,7 @@ func readSSHKexinit(host string, port int, timeout time.Duration) (banner string
 	defer conn.Close()
 	_ = conn.SetDeadline(deadline)
 
-	// 読み取りが途中で切れたときは「SSH の返事ではない」、時間切れはそのまま時間切れとして返す。
+	// A read that breaks off midway means the reply is not SSH. A timeout is returned as the timeout it is.
 	fail := func(err error) error {
 		if isTimeout(err) {
 			return err
@@ -69,7 +69,7 @@ func readSSHKexinit(host string, port int, timeout time.Duration) (banner string
 	}
 	r := bufio.NewReaderSize(conn, 65536)
 	read := 0
-	for range 20 { // バナーの前に、ほかの行を送ってくるサーバーがある
+	for range 20 { // some servers send other lines before the banner
 		line, err := r.ReadSlice('\n')
 		read += len(line)
 		if err != nil || read > 65536 {
@@ -104,7 +104,7 @@ func readSSHKexinit(host string, port int, timeout time.Duration) (banner string
 	return banner, body[:length-1-padding], nil
 }
 
-// judgeSSH は、SSH の一覧から、耐量子暗号との組み合わせの鍵交換と、P-256 のサーバーの鍵を拾う。
+// judgeSSH picks the post-quantum hybrid key exchanges and the P-256 host keys out of the SSH lists.
 func judgeSSH(result *SSHResult, kex, hostkey []string) {
 	result.Kex, result.HostKey, result.PQKex = []string{}, hostkey, []string{}
 	for _, k := range kex {
@@ -125,18 +125,18 @@ func checkSSH(host string, port int, timeout time.Duration) *SSHResult {
 	switch {
 	case err == nil:
 	case errors.Is(err, errNotSSH):
-		result.Error = errNotSSH.Error()
+		result.Error = msg.notSSH
 		return result
 	case isTimeout(err):
-		result.Error = "時間内に返事がありませんでした"
+		result.Error = msg.noReply
 		return result
 	default:
-		result.Error = "つながりませんでした"
+		result.Error = msg.noConnection
 		return result
 	}
 	kex, hostkey, ok := parseKexinit(payload)
 	if !ok {
-		result.Error = errNotSSH.Error()
+		result.Error = msg.notSSH
 		return result
 	}
 	result.Banner = banner

@@ -1,6 +1,7 @@
 package main
 
-// 実際につなぐところのテスト。相手は、このテストが自分のマシンの中に立てるサーバーだけで、外へはつながない。
+// Tests of the parts that really connect. The only peers are servers these tests start on
+// this machine; nothing connects to the outside. Like logic_test.go, they run in Japanese.
 
 import (
 	"bufio"
@@ -43,14 +44,14 @@ func newKey(t *testing.T, kind string) crypto.Signer {
 		key, err = rsa.GenerateKey(rand.Reader, 2048)
 	}
 	if err != nil || key == nil {
-		t.Fatalf("鍵を作れませんでした: %v", err)
+		t.Fatalf("could not make a key: %v", err)
 	}
 	return key
 }
 
 var serial = int64(1)
 
-// newCert は、テスト用の証明書を作る。parent が nil なら、自分で自分に署名する。
+// newCert makes a certificate for a test. With a nil parent it signs itself.
 func newCert(t *testing.T, name, kind string, parent *testCert, isCA bool) *testCert {
 	t.Helper()
 	key := newKey(t, kind)
@@ -71,7 +72,7 @@ func newCert(t *testing.T, name, kind string, parent *testCert, isCA bool) *test
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, signerCert, key.Public(), signerKey)
 	if err != nil {
-		t.Fatalf("証明書を作れませんでした: %v", err)
+		t.Fatalf("could not make a certificate: %v", err)
 	}
 	cert, err := x509.ParseCertificate(der)
 	if err != nil {
@@ -80,7 +81,7 @@ func newCert(t *testing.T, name, kind string, parent *testCert, isCA bool) *test
 	return &testCert{cert: cert, der: der, key: key}
 }
 
-// chain は、サーバーが送る証明書の並び（先頭がサーバー証明書）を、TLS の設定の形にする。
+// chain puts the certificates a server sends (the server certificate first) into the form a TLS config takes.
 func chain(certs ...*testCert) tls.Certificate {
 	out := tls.Certificate{PrivateKey: certs[0].key}
 	for _, c := range certs {
@@ -89,7 +90,7 @@ func chain(certs ...*testCert) tls.Certificate {
 	return out
 }
 
-// serveTLS は、TLS のサーバーを立てて、ポートを返す。before があれば、TLS に切り替える前に平文で話す。
+// serveTLS starts a TLS server and returns its port. With before set, it talks in plain text before it switches to TLS.
 func serveTLS(t *testing.T, config *tls.Config, before func(net.Conn) error) int {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -124,30 +125,31 @@ func TestWebCertificateFromAP256Authority(t *testing.T) {
 
 	site := checkSite("127.0.0.1", port, 5*time.Second, "")
 	if site.Error != "" {
-		t.Fatalf("つながらなかった: %s", site.Error)
+		t.Fatalf("could not connect: %s", site.Error)
 	}
 	if site.Verdict != (Verdict{CA: "hit", Leaf: "advise", Kex: "ok"}) {
-		t.Errorf("判定 = %+v", site.Verdict)
+		t.Errorf("verdict = %+v", site.Verdict)
 	}
 	if *site.Issuer != (Issuer{Name: "Test Issuing ECC CA", Key: "P-256"}) {
-		t.Errorf("認証局 = %+v", *site.Issuer)
+		t.Errorf("issuer = %+v", *site.Issuer)
 	}
 	if *site.Kex != (Kex{Name: "X25519MLKEM768", PQ: true}) || site.TLS != "TLSv1.3" {
-		t.Errorf("鍵交換 = %+v、TLS = %s", *site.Kex, site.TLS)
+		t.Errorf("kex = %+v, TLS = %s", *site.Kex, site.TLS)
 	}
 	if *site.Leaf != (Leaf{Name: "example.com", Key: "P-256", NotAfter: "2027-02-22T12:00:00Z"}) {
-		t.Errorf("サーバー証明書 = %+v", *site.Leaf)
+		t.Errorf("leaf = %+v", *site.Leaf)
 	}
 	if got := fmt.Sprint(site.P256CAs); got != "[Test Issuing ECC CA]" {
-		t.Errorf("P-256 の認証局 = %s", got)
+		t.Errorf("P-256 CAs = %s", got)
 	}
-	// 送られてこなかったルート認証局は、中間認証局の証明書に付いた署名から推し量る（P-384 の鍵は SHA-384 で署名する）。
+	// The root CA was not sent, so its key is inferred from the signature on the intermediate
+	// CA's certificate (a P-384 key signs with SHA-384).
 	want := []ChainCert{
 		{Role: "leaf", Name: "example.com", Key: "P-256", SigAlg: "ecdsa-with-SHA256", NotAfter: "2027-02-22T12:00:00Z"},
 		{Role: "ca", Name: "Test Issuing ECC CA", Key: "P-256", SigAlg: "ecdsa-with-SHA384", NotAfter: "2027-02-22T12:00:00Z"},
 	}
 	if fmt.Sprint(site.Chain) != fmt.Sprint(want) {
-		t.Errorf("チェーン = %+v", site.Chain)
+		t.Errorf("chain = %+v", site.Chain)
 	}
 }
 
@@ -159,11 +161,11 @@ func TestUpperAuthorityWithP256(t *testing.T) {
 
 	site := checkSite("127.0.0.1", port, 5*time.Second, "")
 	if site.Verdict.CA != "hit" || site.Verdict.Leaf != "clear" || fmt.Sprint(site.P256CAs) != "[Old Root]" {
-		t.Errorf("判定 = %+v、P-256 の認証局 = %v", site.Verdict, site.P256CAs)
+		t.Errorf("verdict = %+v, P-256 CAs = %v", site.Verdict, site.P256CAs)
 	}
 	text := sprint(printText, reportOf(site))
 	if !strings.Contains(text, "当てはまる。証明書がこのままなら、2027年3月15日から Chrome で警告画面が出る（P-256 の鍵を使っているのは上位の認証局：Old Root）") {
-		t.Errorf("上位の認証局の名前が出ていない:\n%s", text)
+		t.Errorf("the name of the CA above is missing:\n%s", text)
 	}
 }
 
@@ -176,7 +178,7 @@ func TestOnlyTheServerCertificateIsSent(t *testing.T) {
 		port := serveTLS(t, &tls.Config{Certificates: []tls.Certificate{chain(leaf)}}, nil)
 		site := checkSite("127.0.0.1", port, 5*time.Second, "")
 		if site.Issuer == nil || *site.Issuer != (Issuer{Name: "Lonely CA", Key: c.key, Inferred: true}) || site.Verdict.CA != c.verdict {
-			t.Errorf("%s: 認証局 = %+v、判定 = %s", c.kind, site.Issuer, site.Verdict.CA)
+			t.Errorf("%s: issuer = %+v, verdict = %s", c.kind, site.Issuer, site.Verdict.CA)
 		}
 	}
 }
@@ -188,15 +190,15 @@ func TestRSAChainAndSelfSigned(t *testing.T) {
 	site := checkSite("127.0.0.1", port, 5*time.Second, "")
 	if site.Verdict.CA != "clear" || site.Verdict.Leaf != "clear" || site.Leaf.Key != "RSA 2048 ビット" ||
 		site.Chain[0].SigAlg != "sha256WithRSAEncryption" {
-		t.Errorf("判定 = %+v、鍵 = %s、署名 = %s", site.Verdict, site.Leaf.Key, site.Chain[0].SigAlg)
+		t.Errorf("verdict = %+v, key = %s, signature = %s", site.Verdict, site.Leaf.Key, site.Chain[0].SigAlg)
 	}
 
-	// 自分で自分に署名した証明書だけのサーバーは、認証局がわからない。
+	// A server with nothing but a self-signed certificate has no CA that can be told.
 	alone := newCert(t, "alone.example", "p256", nil, false)
 	port = serveTLS(t, &tls.Config{Certificates: []tls.Certificate{chain(alone)}}, nil)
 	site = checkSite("127.0.0.1", port, 5*time.Second, "")
 	if site.Issuer != nil || site.Verdict.CA != "unknown" {
-		t.Errorf("認証局 = %+v、判定 = %s", site.Issuer, site.Verdict.CA)
+		t.Errorf("issuer = %+v, verdict = %s", site.Issuer, site.Verdict.CA)
 	}
 }
 
@@ -208,14 +210,14 @@ func TestClassicalKeyExchangeAndOldTLS(t *testing.T) {
 	port := serveTLS(t, &tls.Config{Certificates: certs, CurvePreferences: []tls.CurveID{tls.X25519}}, nil)
 	site := checkSite("127.0.0.1", port, 5*time.Second, "")
 	if *site.Kex != (Kex{Name: "X25519"}) || site.Verdict.Kex != "advise" {
-		t.Errorf("鍵交換 = %+v、判定 = %s", *site.Kex, site.Verdict.Kex)
+		t.Errorf("kex = %+v, verdict = %s", *site.Kex, site.Verdict.Kex)
 	}
 
 	port = serveTLS(t, &tls.Config{Certificates: certs, MaxVersion: tls.VersionTLS12,
 		CurvePreferences: []tls.CurveID{tls.CurveP256}}, nil)
 	site = checkSite("127.0.0.1", port, 5*time.Second, "")
 	if site.TLS != "TLSv1.2" || site.Kex == nil || site.Kex.Name != "P-256" {
-		t.Errorf("TLS = %s、鍵交換 = %+v", site.TLS, site.Kex)
+		t.Errorf("TLS = %s, kex = %+v", site.TLS, site.Kex)
 	}
 }
 
@@ -227,7 +229,7 @@ func TestServersThatDoNotAnswer(t *testing.T) {
 	port := closed.Addr().(*net.TCPAddr).Port
 	closed.Close()
 	if site := checkSite("127.0.0.1", port, 2*time.Second, ""); site.Error != "つながりませんでした" {
-		t.Errorf("閉じたポート: %q", site.Error)
+		t.Errorf("closed port: %q", site.Error)
 	}
 
 	silent, err := net.Listen("tcp", "127.0.0.1:0")
@@ -237,10 +239,10 @@ func TestServersThatDoNotAnswer(t *testing.T) {
 	t.Cleanup(func() { silent.Close() })
 	site := checkSite("127.0.0.1", silent.Addr().(*net.TCPAddr).Port, 500*time.Millisecond, "")
 	if site.Error != "時間内に返事がありませんでした" {
-		t.Errorf("返事のないサーバー: %q", site.Error)
+		t.Errorf("silent server: %q", site.Error)
 	}
 	if site.Issuer != nil || site.Leaf != nil || site.Kex != nil || site.Verdict != (Verdict{"unknown", "unknown", "unknown"}) {
-		t.Errorf("確かめられなかったのに中身がある: %+v", site)
+		t.Errorf("it could not be checked, yet it has contents: %+v", site)
 	}
 }
 
@@ -248,7 +250,7 @@ func TestStartTLS(t *testing.T) {
 	ca := newCert(t, "Mail CA", "p256", nil, true)
 	leaf := newCert(t, "mx.example.com", "p256", ca, false)
 	config := &tls.Config{Certificates: []tls.Certificate{chain(leaf, ca)}}
-	// 平文のやり取りを、（サーバーが送る行、次にクライアントから来るはずの行の先頭）の組で書く。
+	// The plain-text exchange is written in pairs: what the server sends, then how the next line from the client should start.
 	script := func(steps ...string) func(net.Conn) error {
 		return func(conn net.Conn) error {
 			r := bufio.NewReader(conn)
@@ -261,7 +263,7 @@ func TestStartTLS(t *testing.T) {
 				}
 				line, err := r.ReadString('\n')
 				if err != nil || !strings.HasPrefix(line, steps[i+1]) {
-					return fmt.Errorf("来るはずの行ではない: %q", line)
+					return fmt.Errorf("not the line that should come: %q", line)
 				}
 			}
 			return nil
@@ -276,17 +278,17 @@ func TestStartTLS(t *testing.T) {
 	for protocol, before := range servers {
 		site := checkSite("127.0.0.1", serveTLS(t, config, before), 5*time.Second, protocol)
 		if site.Error != "" || site.StartTLS != protocol || site.Leaf.Name != "mx.example.com" || site.Verdict.CA != "hit" {
-			t.Errorf("%s: エラー = %q、結果 = %+v", protocol, site.Error, site)
+			t.Errorf("%s: error = %q, result = %+v", protocol, site.Error, site)
 		}
 	}
 
-	// STARTTLS を受け付けないサーバー
+	// A server that refuses STARTTLS
 	refuse := script("220 mx.example.com ESMTP\r\n", "EHLO ", "250 mx.example.com\r\n", "STARTTLS", "502 not implemented\r\n")
 	if site := checkSite("127.0.0.1", serveTLS(t, config, refuse), 5*time.Second, "smtp"); site.Error != "つながりませんでした" {
-		t.Errorf("受け付けないサーバー: %q", site.Error)
+		t.Errorf("server that refuses: %q", site.Error)
 	}
 
-	// メールのサーバーには、日付の決まった変更がない。Chrome の話は出さない。
+	// A mail server has no change with a set date, so Chrome is not mentioned.
 	site := checkSite("127.0.0.1", serveTLS(t, config, servers["smtp"]), 5*time.Second, "smtp")
 	site.Host, site.Port = "mx.example.com", 25
 	report := reportOf(site)
@@ -300,13 +302,13 @@ func TestStartTLS(t *testing.T) {
 		"  証明書の有効期限      2027-02-22",
 	}
 	if strings.Join(lines[:5], "\n") != strings.Join(want, "\n") {
-		t.Errorf("メールのサーバーの出力:\n%s", strings.Join(lines[:5], "\n"))
+		t.Errorf("output for the mail server:\n%s", strings.Join(lines[:5], "\n"))
 	}
 	if strings.Contains(strings.Split(sprint(printText, report), "使ったもの")[0], "Chrome") {
-		t.Error("メールのサーバーに Chrome の話が出ている")
+		t.Error("Chrome is mentioned for a mail server")
 	}
 	if !strings.Contains(sprint(printMarkdown, report), "| Web の証明書ではない |") {
-		t.Error("表に「Web の証明書ではない」が出ていない")
+		t.Error("the table does not say that this is not a web certificate")
 	}
 }
 
@@ -325,7 +327,7 @@ var (
 	githubHostKey = []string{"ssh-ed25519", "ecdsa-sha2-nistp256", "rsa-sha2-512"}
 )
 
-// serveOnce は、つながってきた相手に data を送るだけのサーバーを立てる。
+// serveOnce starts a server that does nothing but send data to whoever connects.
 func serveOnce(t *testing.T, data []byte) int {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -353,22 +355,22 @@ func TestSSHListIsReadWithoutLoggingIn(t *testing.T) {
 	port := serveOnce(t, append([]byte("hello from a jump host\r\nSSH-2.0-test_server\r\n"), packet...))
 	s := checkSSH("127.0.0.1", port, 5*time.Second)
 	if s.Error != "" || s.Banner != "SSH-2.0-test_server" || s.Port != port {
-		t.Fatalf("エラー = %q、バナー = %q", s.Error, s.Banner)
+		t.Fatalf("error = %q, banner = %q", s.Error, s.Banner)
 	}
 	if fmt.Sprint(s.PQKex) != "[mlkem768x25519-sha256 sntrup761x25519-sha512]" || !s.P256HostKey {
-		t.Errorf("鍵交換 = %v、P-256 の鍵 = %v", s.PQKex, s.P256HostKey)
+		t.Errorf("kex = %v, P-256 host key = %v", s.PQKex, s.P256HostKey)
 	}
 }
 
 func TestSomethingElseOnTheSSHPort(t *testing.T) {
 	port := serveOnce(t, []byte(strings.Repeat("220 mail.example.com ESMTP\r\n", 30)))
 	if s := checkSSH("127.0.0.1", port, 5*time.Second); s.Error != "SSH のサーバーの返事ではありませんでした" {
-		t.Errorf("メールのサーバー: %q", s.Error)
+		t.Errorf("mail server: %q", s.Error)
 	}
 	broken := append([]byte("SSH-2.0-test_server\r\n"), binary.BigEndian.AppendUint32(nil, 12)...)
 	broken = append(append(broken, 4, 21), make([]byte, 10)...)
 	if s := checkSSH("127.0.0.1", serveOnce(t, broken), 5*time.Second); s.Error != "SSH のサーバーの返事ではありませんでした" {
-		t.Errorf("型の違うパケット: %q", s.Error)
+		t.Errorf("packet of another type: %q", s.Error)
 	}
 	closed, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -377,11 +379,11 @@ func TestSomethingElseOnTheSSHPort(t *testing.T) {
 	port = closed.Addr().(*net.TCPAddr).Port
 	closed.Close()
 	if s := checkSSH("127.0.0.1", port, 2*time.Second); s.Error != "つながりませんでした" {
-		t.Errorf("閉じたポート: %q", s.Error)
+		t.Errorf("closed port: %q", s.Error)
 	}
 }
 
-// serveQUIC は、HTTP/3 の最初のやり取りにだけ答えるサーバーを立てる。
+// serveQUIC starts a server that answers the HTTP/3 handshake and nothing else.
 func serveQUIC(t *testing.T, groups []tls.CurveID) int {
 	t.Helper()
 	ca := newCert(t, "CA", "p384", nil, true)
@@ -408,23 +410,23 @@ func serveQUIC(t *testing.T, groups []tls.CurveID) int {
 
 func TestHTTP3(t *testing.T) {
 	if s := checkHTTP3("127.0.0.1", serveQUIC(t, nil), 5*time.Second); s.Status != "pq" {
-		t.Errorf("新しい鍵交換に答えるサーバー: %s", s.Status)
+		t.Errorf("server that answers the new key exchange: %s", s.Status)
 	}
 	if s := checkHTTP3("127.0.0.1", serveQUIC(t, []tls.CurveID{tls.X25519}), 5*time.Second); s.Status != "classical" {
-		t.Errorf("従来の方式だけのサーバー: %s", s.Status)
+		t.Errorf("classical-only server: %s", s.Status)
 	}
-	// 何も待ち受けていないポートは、返事がない。
+	// A port nothing listens on gives no reply.
 	udp, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { udp.Close() })
 	if s := checkHTTP3("127.0.0.1", udp.LocalAddr().(*net.UDPAddr).Port, time.Second); s.Status != "none" {
-		t.Errorf("返事のないポート: %s", s.Status)
+		t.Errorf("silent port: %s", s.Status)
 	}
 	for _, status := range []string{"pq", "classical", "none", "failed"} {
-		if http3Text[status] == "" {
-			t.Errorf("%s の文がない", status)
+		if msg.http3[status] == "" {
+			t.Errorf("no text for %s", status)
 		}
 	}
 }

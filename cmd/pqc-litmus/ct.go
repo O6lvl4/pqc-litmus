@@ -13,11 +13,11 @@ import (
 	"time"
 )
 
-const ctIssuersMax = 20 // 証明書を 1 枚ずつ取ってきて鍵を推定する認証局の数
+const ctIssuersMax = 20 // how many CAs get their key inferred, each from one fetched certificate
 
 var cnRE = regexp.MustCompile(`CN\s*=\s*([^,/\n]+)`)
 
-// cnOf は、「C=US, O=…, CN=E7」の形の名前から CN を取り出す。CN がなければ全体を返す。
+// cnOf takes the CN out of a name written as "C=US, O=..., CN=E7". Without a CN it returns the whole name.
 func cnOf(dn string) string {
 	if m := cnRE.FindStringSubmatch(dn); m != nil {
 		return strings.TrimSpace(m[1])
@@ -31,7 +31,7 @@ type ctIssuerInfo struct {
 	SampleIDs []int
 }
 
-// summarizeCT は、crt.sh の答えを、名前ごとと、認証局ごとにまとめる。
+// summarizeCT groups the answer of crt.sh by name and by CA.
 func summarizeCT(domain string, entries []any) ([]CTName, []*ctIssuerInfo) {
 	names := map[string][]string{}
 	issuers := map[string]*ctIssuerInfo{}
@@ -48,7 +48,7 @@ func summarizeCT(domain string, entries []any) ([]CTName, []*ctIssuerInfo) {
 		}
 		issuer := cnOf(text(e["issuer_name"]))
 		if issuer == "" {
-			issuer = "わからない"
+			issuer = msg.unknown
 		}
 		info := issuers[issuer]
 		if info == nil {
@@ -56,7 +56,7 @@ func summarizeCT(domain string, entries []any) ([]CTName, []*ctIssuerInfo) {
 			issuers[issuer] = info
 			issuerOrder = append(issuerOrder, info)
 		}
-		// 同じ証明書が、発行の前と後の 2 回記録されている。通し番号で 1 枚と数える。
+		// The same certificate is logged twice, before and after it is issued. By its serial number it counts as one.
 		serial := e["serial_number"]
 		if s, isString := serial.(string); serial == nil || (isString && s == "") {
 			serial = e["id"]
@@ -67,7 +67,7 @@ func summarizeCT(domain string, entries []any) ([]CTName, []*ctIssuerInfo) {
 			info.Certs++
 		}
 		if n, ok := e["id"].(float64); ok && n == float64(int(n)) && !slices.Contains(info.SampleIDs, int(n)) {
-			// 鍵を推定するために取ってくる証明書の候補。新しいものから 3 枚まで覚えておく。
+			// Candidates for the certificate to fetch when the key is inferred. The three newest are kept.
 			info.SampleIDs = append(info.SampleIDs, int(n))
 			sort.Sort(sort.Reverse(sort.IntSlice(info.SampleIDs)))
 			if len(info.SampleIDs) > 3 {
@@ -77,7 +77,7 @@ func summarizeCT(domain string, entries []any) ([]CTName, []*ctIssuerInfo) {
 		for _, line := range strings.Split(text(e["name_value"]), "\n") {
 			name := dnsName(line)
 			bare := strings.TrimPrefix(name, "*.")
-			if !hostRE.MatchString(bare) || !isUnder(bare, domain) { // メールアドレスなどは外す
+			if !hostRE.MatchString(bare) || !isUnder(bare, domain) { // mail addresses and the like are left out
 				continue
 			}
 			if !slices.Contains(names[name], issuer) {
@@ -110,7 +110,7 @@ func summarizeCT(domain string, entries []any) ([]CTName, []*ctIssuerInfo) {
 	return result, issuerOrder
 }
 
-// firstCertificate は、本文の中の最初の PEM の証明書を読む。なければ nil。
+// firstCertificate reads the first PEM certificate in the body. nil means there is none.
 func firstCertificate(body []byte) *x509.Certificate {
 	for {
 		block, rest := pem.Decode(body)
@@ -131,7 +131,7 @@ func firstCertificate(body []byte) *x509.Certificate {
 type ctChecker struct {
 	get    getFunc
 	pause  time.Duration
-	budget time.Duration // 認証局の鍵を推定するための証明書を取ってくるのに使う時間の上限
+	budget time.Duration // the most time to spend on fetching the certificates the CA keys are inferred from
 	sleep  func(time.Duration)
 }
 
@@ -139,7 +139,8 @@ func newCTChecker() ctChecker {
 	return ctChecker{get: httpGet, pause: 3 * time.Second, budget: 120 * time.Second, sleep: time.Sleep}
 }
 
-// fetchCert は、crt.sh から証明書を 1 枚取ってくる。答えないことが多いので、候補を替えながら 3 回まで試す。
+// fetchCert fetches one certificate from crt.sh. crt.sh often does not answer, so it tries
+// up to three times, with another candidate each time.
 func (c ctChecker) fetchCert(ids []int, pause time.Duration, deadline time.Time) *x509.Certificate {
 	for attempt := range 3 {
 		if len(ids) == 0 || time.Now().After(deadline) {
@@ -159,13 +160,13 @@ func (c ctChecker) fetchCert(ids []int, pause time.Duration, deadline time.Time)
 	return nil
 }
 
-// check は、証明書の発行記録（CT ログ）を crt.sh で引いて、名前と認証局を一覧にする。
+// check looks up the certificate issuance records (CT logs) on crt.sh and lists the names and the CAs.
 func (c ctChecker) check(domain string, timeout time.Duration) CTResult {
 	result := CTResult{Domain: domain, Names: []CTName{}, Issuers: []CTIssuer{}}
 	u := fmt.Sprintf("%s?q=%s&output=json&exclude=expired", crtSh, url.QueryEscape(domain))
 	var entries []any
 	found, status := false, 0
-	for attempt := range 2 { // crt.sh は時間切れになることがあるので、1 回だけやり直す
+	for attempt := range 2 { // crt.sh sometimes times out, so it gets one more try
 		if attempt > 0 {
 			c.sleep(c.pause)
 		}
@@ -180,19 +181,19 @@ func (c ctChecker) check(domain string, timeout time.Duration) CTResult {
 		}
 	}
 	if !found {
-		reason := "crt.sh から返事がありませんでした"
+		reason := msg.ctNoReply
 		if status != 0 {
-			reason = fmt.Sprintf("crt.sh が答えを返しませんでした（HTTP %d）", status)
+			reason = msg.ctNoAnswer(status)
 		}
-		result.Error = reason + "。時間をおいて、もう一度試してください"
+		result.Error = reason + msg.then + msg.tryLater
 		return result
 	}
 	names, issuers := summarizeCT(domain, entries)
 	result.Names = names
 	deadline := time.Now().Add(c.budget)
 	for i, info := range issuers {
-		// 認証局ごとに証明書を 1 枚取ってきて、付いている署名から認証局の鍵を推定する。
-		issuer := CTIssuer{Name: info.Name, Certs: info.Certs, Key: "調べられなかった"}
+		// One certificate is fetched for each CA, and the CA's key is inferred from the signature on it.
+		issuer := CTIssuer{Name: info.Name, Certs: info.Certs, Key: msg.keyNotLookedUp}
 		if i < ctIssuersMax {
 			if cert := c.fetchCert(info.SampleIDs, min(c.pause, time.Second), deadline); cert != nil {
 				key := issuerKeyFromSignature(cert.SignatureAlgorithm)

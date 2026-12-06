@@ -13,16 +13,17 @@ import (
 )
 
 func init() {
-	// quic-go は、受信バッファを広げられないと標準エラーに注意を出す。結果には関係がないので止めておく。
+	// quic-go writes a warning to standard error when it cannot enlarge the receive buffer.
+	// It has nothing to do with the result, so it is turned off.
 	if os.Getenv("QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING") == "" {
 		os.Setenv("QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING", "true")
 	}
 }
 
-// checkHTTP3 は、HTTP/3（QUIC）でつないで、決まった鍵交換を見る。
+// checkHTTP3 connects over HTTP/3 (QUIC) and looks at the key exchange that was agreed.
 //
-// Web の証明書を調べるときと同じ鍵交換を申し出て、最初のやり取りが終わったところで切る。
-// Go の標準ライブラリには QUIC でつなぐ部品がないので、ここだけ quic-go を使っている。
+// It offers the same key exchange groups as the web certificate check and closes as soon as
+// the handshake is done. Go's standard library has no QUIC client, so quic-go is used here and only here.
 func checkHTTP3(host string, port int, timeout time.Duration) *HTTP3Result {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
@@ -36,7 +37,7 @@ func checkHTTP3(host string, port int, timeout time.Duration) *HTTP3Result {
 		&quic.Config{HandshakeIdleTimeout: timeout})
 	if err != nil {
 		if isTimeout(err) || errors.Is(err, context.DeadlineExceeded) {
-			return &HTTP3Result{Status: "none"} // 返事がない。HTTP/3 を出していないサーバーは、ふつうこうなる
+			return &HTTP3Result{Status: "none"} // no reply, which is the usual case for a server without HTTP/3
 		}
 		return &HTTP3Result{Status: "failed"}
 	}

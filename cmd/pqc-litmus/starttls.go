@@ -8,13 +8,14 @@ import (
 	"strings"
 )
 
-// STARTTLS でつなぐときの、決まったポート。
+// The standard ports for connecting with STARTTLS.
 var starttlsPorts = map[string]int{"smtp": 25, "imap": 143, "pop3": 110}
 
-var errNoStartTLS = errors.New("STARTTLS に切り替えられませんでした")
+// errNoStartTLS is never shown as it is: the user sees the text connectError chooses.
+var errNoStartTLS = errors.New("could not switch to STARTTLS")
 
-// upgradeToTLS は、平文で話し始めて、TLS に切り替える手前まで進める。
-// 切り替えの合図を送ったあとは、サーバーは TLS の最初のやり取りを待つので、読み残しは出ない。
+// upgradeToTLS starts in plain text and goes on until just before the switch to TLS.
+// After the signal to switch, the server waits for the TLS handshake, so nothing is left unread.
 func upgradeToTLS(conn net.Conn, protocol string) error {
 	r := bufio.NewReaderSize(conn, 4096)
 	line := func() (string, error) {
@@ -31,7 +32,7 @@ func upgradeToTLS(conn net.Conn, protocol string) error {
 		_, err := fmt.Fprintf(conn, "%s\r\n", text)
 		return err
 	}
-	// SMTP の返事は「250-…」が続いて「250 …」で終わる。最後の行の番号を返す。
+	// An SMTP reply is a run of "250-..." lines that ends with a "250 ..." line. The code of the last line is returned.
 	smtpReply := func() (string, error) {
 		for range 100 {
 			s, err := line()
