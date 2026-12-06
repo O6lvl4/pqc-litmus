@@ -8,8 +8,8 @@
   "plugins": [
     {
       "name": "pqc-litmus",
-      "description": "自社のサイトの証明書と鍵交換を調べ、Chrome の 2027年3月15日の変更（P-256 の鍵を使う認証局を信頼しない）に当てはまるかを報告するスキル",
-      "version": "0.1.0",
+      "description": "Checks your sites' certificates and key exchange, and reports whether Chrome's change of March 15, 2027 (no longer trusting certificate authorities that use P-256 keys) applies to them",
+      "version": "0.2.0",
       "author": {
         "name": "O6lvl4"
       },

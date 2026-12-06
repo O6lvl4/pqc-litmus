@@ -1,152 +1,159 @@
 ---
 name: pqc-litmus
-description: 自社のサイトの証明書と鍵交換を調べて報告する。米政府の機関（ONCD・NSA・CISA）が 2026年12月2日に、いま使われている一部の暗号に影響する発見の開示を受けたと発表した。そのあとで日付が決まった変更（Chrome が 2027年3月15日から、P-256 の鍵を使う認証局を信頼しない予定）に当てはまるかを確かめる。認証局の鍵、サーバー証明書の鍵、鍵交換（X25519MLKEM768）のほかに、DNS、メール、SSH、HTTP/3、公開している署名用の鍵、証明書の発行記録も調べられる。非エンジニアにも読める説明、一覧表（暗号の棚卸し）、提供元への問い合わせの文面までを作る。「うちのサイトは 3月15日の Chrome の変更に当てはまる？」「証明書の認証局が P-256 か調べて」「耐量子暗号の対応状況を見て」「暗号の棚卸しをして」「ES256 や P-256 を使っている場所を探して」「メールや SSH の鍵交換も見て」と言われたときに使う。証明書の期限切れの監視や、TLS の設定全般の診断には使わない。
+description: Check the certificate and key exchange of the user's own sites and report whether each site is affected by the change with a set date that followed the U.S. government's joint statement of December 2, 2026 (Chrome plans to stop trusting certificate authorities that use P-256 keys from March 15, 2027). Covers the CA's key, the server certificate's key and the key exchange (X25519MLKEM768), and can also check DNS, mail, SSH, HTTP/3, published signing keys and certificate issuance records. Produces an explanation non-engineers can read, a summary table (a cryptographic inventory) and an inquiry text for the provider. Use it when asked "Is our site affected by Chrome's March 15 change?", "Check whether our certificate's CA uses P-256", "Where do we stand on post-quantum cryptography?", "Do a cryptographic inventory", "Find the places that use ES256 or P-256" or "Check the key exchange for mail and SSH too", in any language. Not for monitoring certificate expiry or diagnosing TLS configuration in general.
 ---
 
 # pqc-litmus
 
-2026年12月2日、米政府の3つの機関（ONCD・NSA・CISA）が、いま使われている一部の暗号に影響する発見の開示を受けたと発表した。何が見つかったのかは公表されていない。その翌日に Chrome が、P-256 の鍵を使う認証局を 2027年3月15日から信頼しない予定だと発表した。日付が決まっているのは、いまのところこの変更だけである。
+On December 2, 2026, three U.S. government agencies (ONCD, NSA and CISA) announced that they had received a disclosure of findings that affect some of the cryptography in use today. What was found has not been made public. The next day, Chrome announced that it plans to stop trusting certificate authorities (CAs) that use P-256 keys from March 15, 2027. So far, this is the only change with a set date.
 
-サイトのアドレスを受け取り、次の場所を確かめて報告する。
+Take the address of a site, check the following places and report.
 
-| | 場所 | 当てはまる条件 | 期限 | 直すのはだれか |
+| | Place | Affected when | Deadline | Who fixes it |
 | --- | --- | --- | --- | --- |
-| 1 | 証明書を出した認証局の鍵 | P-256 を使っている | 2027年3月15日（Chrome） | 認証局。サイトの側は、認証局を選び直すか、提供元の切り替えを待つ |
-| 2 | サーバー証明書の鍵 | P-256 を使っている | なし。Chrome は移すことを強く勧めている | サイトの側 |
-| 3 | 鍵交換 | X25519MLKEM768 を使っていない | なし。Chrome と Mozilla が勧めている | サイトの側。サーバーやライブラリの更新が要ることがある |
-| 4 | 自分で作っている署名 | JWT の ES256、パスキー、コード署名などで P-256 を使っている | なし。ブラウザの発表は Web の証明書だけが対象 | 自社 |
-| 5 | Web の証明書のほかの経路 | DNSSEC の署名、メールのサーバー、SSH、HTTP/3、公開している署名用の鍵で、P-256 か従来の方式の鍵交換を使っている | なし | 自社か、サーバーや DNS の提供元 |
+| 1 | The issuing CA's key | It uses P-256 | March 15, 2027 (Chrome) | The CA. The site operator either chooses a different CA or waits for the provider to switch |
+| 2 | The server certificate's key | It uses P-256 | None. Chrome strongly recommends moving away from it | The site operator |
+| 3 | Key exchange | It does not use X25519MLKEM768 | None. Chrome and Mozilla recommend using it | The site operator. The server or a library may need an update |
+| 4 | Signatures the organization creates itself | P-256 is used for JWT ES256, passkeys, code signing and the like | None. The browser announcements cover web certificates only | The organization itself |
+| 5 | Routes other than the web certificate | DNSSEC signatures, mail servers, SSH, HTTP/3 or published signing keys use P-256 or a classical key exchange | None | The organization itself, or the provider of the server or DNS |
 
-## 手順
+## Steps
 
-### 1. 対象を決める
+### 1. Decide the targets
 
-依頼に書かれたサイトのアドレスを対象にする。アドレスが書かれていなければ、どのサイトを確かめるかを尋ねる。リポジトリの設定ファイルから見つけたアドレスは、確かめてよいかを尋ねてから対象に入れる。
+Target the site addresses written in the request. If no address is written, ask which sites to check. For an address found in a configuration file in the repository, ask whether it may be checked before adding it to the targets.
 
-### 2. サイトを確かめる（1〜3）
+### 2. Check the sites (rows 1 to 3)
 
-`pqc-litmus` コマンドで調べる。Go で書いてあり、`openssl` などの外のコマンドは使わない。どのマシンでも同じ鍵交換（X25519MLKEM768 を先頭に）を申し出るので、マシンによって結果が変わらない。
+Check with the `pqc-litmus` command. It is written in Go and uses no external command such as `openssl`. It offers the same key exchange on every machine (X25519MLKEM768 first), so the result does not change from machine to machine.
 
-まず `pqc-litmus --version` で、入っているかを確かめる。入っていなくても、Go（1.26 以上）があれば、入れずに動かせる。下の例の `pqc-litmus` を `go run github.com/O6lvl4/pqc-litmus/cmd/pqc-litmus@latest` に読み替える。
+First run `pqc-litmus --version` to see whether it is installed. Even if it is not, it can be run without installing it as long as Go (1.26 or later) is available. Replace `pqc-litmus` in the examples below with `go run github.com/O6lvl4/pqc-litmus/cmd/pqc-litmus@latest`.
 
 ```
-pqc-litmus --json example.com www.example.co.jp
+pqc-litmus --json --lang en example.com www.example.co.jp
 pqc-litmus -f domains.txt --markdown
-go run github.com/O6lvl4/pqc-litmus/cmd/pqc-litmus@latest --json example.com
+go run github.com/O6lvl4/pqc-litmus/cmd/pqc-litmus@latest --json --lang en example.com
 ```
 
-コマンドも Go もないときは、勝手に入れない。入れ方を伝えて、どうするかを尋ねる。入れ方は2つある。
+Pass `--lang en` on every command you run to read the JSON. The human-readable strings in the JSON (error reasons, key labels, notes) follow the output language, and this skill describes the English values. The JSON keys, their order and the code-like values do not change with the language.
 
-- 実行ファイルを取ってくる。Go は要らない。macOS（Apple シリコン）なら `curl -L https://github.com/O6lvl4/pqc-litmus/releases/latest/download/pqc-litmus_darwin_arm64.tar.gz | tar xz` で、いまのフォルダーに `pqc-litmus` ができる。ほかのマシンのファイルの名前と、Windows での取り方は、<https://github.com/O6lvl4/pqc-litmus#コマンド> にある。
-- Go を入れて、`go install github.com/O6lvl4/pqc-litmus/cmd/pqc-litmus@latest` を実行する。
+If neither the command nor Go is available, do not install anything on your own. Explain how to install it and ask what to do. There are two ways to install it.
 
-JSON の `verdict` は次の値を取る。
+- Download the executable. Go is not needed. On macOS (Apple silicon), `curl -L https://github.com/O6lvl4/pqc-litmus/releases/latest/download/pqc-litmus_darwin_arm64.tar.gz | tar xz` puts `pqc-litmus` in the current folder. The file names for other machines and how to get it on Windows are at <https://github.com/O6lvl4/pqc-litmus#command>.
+- Install Go and run `go install github.com/O6lvl4/pqc-litmus/cmd/pqc-litmus@latest`.
 
-| 項目 | 値 | 意味 |
+`verdict` in the JSON takes the following values.
+
+| Field | Value | Meaning |
 | --- | --- | --- |
-| `ca` | `hit` | 証明書チェーンの中に、P-256 の鍵を使う認証局がある。2027年3月15日の変更に当てはまる |
-| `ca` | `clear` | 認証局の鍵は P-384 や RSA。当てはまらない |
-| `leaf` | `advise` | サーバー証明書の鍵が P-256。期限はないが、移すことを勧められている |
-| `kex` | `ok` | 鍵交換が耐量子暗号との組み合わせ（X25519MLKEM768 など） |
-| `kex` | `advise` | 鍵交換が従来の方式。サーバーの側がまだ対応していない |
-| どれも | `unknown` | 判定できなかった |
+| `ca` | `hit` | The certificate chain contains a CA that uses a P-256 key. Affected by the March 15, 2027 change |
+| `ca` | `clear` | The CA keys are P-384, RSA or the like. Not affected |
+| `leaf` | `advise` | The server certificate's key is P-256. There is no deadline, but moving away from it is recommended |
+| `kex` | `ok` | The key exchange is a post-quantum hybrid (X25519MLKEM768 or the like) |
+| `kex` | `advise` | The key exchange is classical. The server side does not support a post-quantum hybrid yet |
+| any | `unknown` | Could not be determined |
 
-`kex` が `unknown` になるのは、つながらなかったときと、決まった鍵交換を読み取れなかったときである。`tool_can_pq` はいつも `true`（コマンドが、いつも新しい鍵交換を申し出るため）。鍵交換の名前は、`X25519MLKEM768`、`X25519`、`P-256` のように出る。
+`kex` is `unknown` when the connection failed and when the key exchange that was settled on could not be read. `tool_can_pq` is always `true` (because the command always offers the new key exchange). Key exchange names appear as `X25519MLKEM768`, `X25519`, `P-256` and so on.
 
-`error` に文字が入っているサイトは、つながらなかったサイトである。当てはまらないサイトとして数えない。
+A site whose `error` contains text is a site that could not be reached. Do not count it as a site that is not affected.
 
-### 3. ほかの経路を確かめる（5）
+### 3. Check the other routes (row 5)
 
-依頼が Web の証明書だけでなく、メール、SSH、DNS などにも及ぶときや、暗号の棚卸しを頼まれたときに、同じコマンドにオプションを足して動かす。どの経路にも、日付の決まった期限はない。
+When the request covers not only the web certificate but also mail, SSH, DNS and so on, or when you are asked for a cryptographic inventory, run the same command with more options. None of these routes has a deadline with a set date.
 
 ```
-pqc-litmus --all --json example.com
+pqc-litmus --all --json --lang en example.com
 pqc-litmus --ct --names-only example.co.jp
 ```
 
-| オプション | 調べること | JSON の場所 |
+| Option | What it checks | Where in the JSON |
 | --- | --- | --- |
-| `--dns` | DNSSEC の署名の方式（P-256 は方式 13）、CAA の指定、HTTPS レコード | サイトの `dns` |
-| `--mail` | メールを受けるサーバー（MX）の証明書と鍵交換。25番ポートに STARTTLS でつなぐ | サイトの `mail` |
-| `--ssh` | SSH のサーバーが申し出ている鍵交換と、サーバーの鍵。認証はしない | サイトの `ssh` |
-| `--http3` | HTTP/3 の鍵交換 | サイトの `http3` |
-| `--keys` | サイトが公開している署名用の鍵（`/.well-known/openid-configuration` と `/.well-known/jwks.json`） | サイトの `keys` |
-| `--all` | 上の5つをまとめて調べる | |
-| `--starttls smtp` | 渡したアドレスを、メールのサーバーとして調べる（`smtp.example.com:587` など。`imap` と `pop3` も使える） | サイトの `starttls` |
-| `--ct` | 渡したドメインの証明書の発行記録を crt.sh で引き、名前と認証局を一覧にする。`--names-only` を付けると名前だけを出す | いちばん上の `ct` |
+| `--dns` | The DNSSEC signing algorithm (P-256 is algorithm 13), what CAA specifies, and the HTTPS record | `dns` of the site |
+| `--mail` | The certificate and key exchange of the servers that receive mail (MX). Connects to port 25 with STARTTLS | `mail` of the site |
+| `--ssh` | The key exchanges the SSH server offers, and the server's keys. Does not authenticate | `ssh` of the site |
+| `--http3` | The key exchange of HTTP/3 | `http3` of the site |
+| `--keys` | The signing keys the site publishes (`/.well-known/openid-configuration` and `/.well-known/jwks.json`) | `keys` of the site |
+| `--all` | Checks the five above together | |
+| `--starttls smtp` | Checks the given address as a mail server (`smtp.example.com:587`, for example. `imap` and `pop3` can also be used) | `starttls` of the site |
+| `--ct` | Looks up the certificate issuance records of the given domain on crt.sh and lists the names and the CAs. With `--names-only`, prints the names only | `ct` at the top level |
 
-次のことを守る。
+Follow these rules.
 
-- `--dns` と `--mail` は、調べる名前を DNS over HTTPS のサーバー（既定は Cloudflare。`--doh` で替えられる）に送る。`--ct` は crt.sh に送る。外に出したくない名前のときは、使ってよいかを先に尋ねる。
-- `--ssh` と `--mail` は、自社のサーバーか、確かめてよいと言われたサーバーにだけ使う。
-- `--ct` で見つかった名前を次に確かめるときは、確かめてよいかを尋ねてから対象に入れる。
-- `http3` の `status` は、`pq`（鍵交換が X25519MLKEM768 に決まった）、`classical`（従来の方式に決まった）、`none`（HTTP/3 では返事がない）、`failed`（つながらなかった）のどれかになる。
-- メールのサーバーに「25番ポートは…ふさがれていることがあります」と出たときは、回線の側の制限である。サーバーの問題として書かない。
+- `--dns` and `--mail` send the names being checked to a DNS over HTTPS server (Cloudflare by default. `--doh` changes it). `--ct` sends them to crt.sh. For a name that should not be sent outside, ask first whether these options may be used.
+- Use `--ssh` and `--mail` only on the organization's own servers or on servers you have been told you may check.
+- Before checking a name found with `--ct`, ask whether it may be checked, and only then add it to the targets.
+- `status` in `http3` is one of `pq` (the key exchange settled on X25519MLKEM768), `classical` (it settled on a classical one), `none` (no reply over HTTP/3) and `failed` (could not connect).
+- When the result for a mail server says that port 25 is sometimes blocked, that is a restriction on the side of the network connection. Do not write it up as a problem with the server.
 
-### 4. コードと設定を検索する（4）
+### 4. Search the code and configuration (row 4)
 
-依頼にリポジトリが含まれるときは、P-256 を使っている場所を探す。
+When the request includes a repository, look for the places that use P-256.
 
 ```
 git grep -nEi 'ES256|P-?256|prime256v1|secp256r1|nistp256'
 ```
 
-`ES256` は、JWT で P-256 の署名を使うときの設定の名前である。残りは P-256 の呼び名である。見つかった行は、JWT の設定、サーバーの曲線の設定、SSH の鍵、テスト用のデータ、文書、のように使い道で分けて報告する。自分で作っている署名には日付つきの期限が出ていないので、すぐ直すようには書かない。どこで使っているかを一覧にするのが目的である。
+`ES256` is the name of the setting for using P-256 signatures in JWT. The rest are names for P-256. Report the lines found grouped by what they are used for, such as JWT settings, server curve settings, SSH keys, test data and documentation. No dated deadline has been issued for signatures the organization creates itself, so do not write that they must be fixed right away. The purpose is to list where P-256 is used.
 
-### 5. 報告を書く
+### 5. Write the report
 
-次の順に書く。
+Write the report and the inquiry in the language the user is writing in.
 
-1. 結論。当てはまるサイトがいくつあり、いつまでに何が要るかを、1〜3文で書く。
-2. 一覧表。列は、サイト、証明書を出した認証局、その認証局の鍵、サーバー証明書の鍵、鍵交換、2027年3月15日の変更、次にすること。
-3. 当てはまるサイトで次にすること。証明書をだれが取っているかで分かれる。
-   - 自分で取っている場合（自分のサーバーで ACME のクライアントを動かしている、など）は、P-256 でない鍵を使う認証局を選び直す。
-   - ホスティングや CDN の会社が出している場合は、下の文面で提供元に聞く。
-4. ほかの経路でわかったこと（確かめたとき）。経路ごとに、P-256 を使っている場所と、鍵交換が従来の方式の場所を一覧にする。期限は決まっていないと書く。
-5. コードの検索で見つかった場所（検索したとき）。
-6. 確かめられなかったこと。
+Write the report in this order.
 
-読み手が非エンジニアのときは、用語を初めて出すところで説明する。認証局は「証明書に署名する第三者」、P-256 は「鍵の種類の1つ」、鍵交換は「ブラウザとサーバーが、通信の暗号化に使う鍵を決める手順」と書く。
+1. Conclusion. In one to three sentences, say how many sites are affected and what is needed by when.
+2. Summary table. The columns are: site, issuing CA, that CA's key, server certificate's key, key exchange, the March 15, 2027 change, next step.
+3. Next steps for the affected sites. They depend on who obtains the certificate.
+   - If the organization obtains it itself (for example, it runs an ACME client on its own server), the next step is to choose a different CA, one that uses a key other than P-256.
+   - If a hosting or CDN company issues it, the next step is to ask the provider, using the inquiry text below.
+4. What was found on the other routes (if they were checked). For each route, list the places that use P-256 and the places where the key exchange is classical. State that no deadline has been set.
+5. Places found by the code search (if a search was done).
+6. What could not be checked.
 
-## 書いてよいことの範囲
+When the reader is a non-engineer, explain each term where it first appears. Describe a certificate authority as "a third party that signs certificates", P-256 as "one kind of key", and key exchange as "the procedure by which the browser and the server decide on the key used to encrypt the communication".
 
-- きっかけは、米政府の3つの機関（ONCD・NSA・CISA）が 2026年12月2日に出した共同声明である。共同声明は P-256 の名前を出していない。P-256 について日付を決めたのは、その翌日の Chrome の発表である。
-- Chrome の発表の対象は、ECDSA P-256 の鍵を使う認証局である。日付は 2027年3月15日。発表は 2026年12月3日。
-- サーバー証明書の鍵が P-256 であることと、鍵交換が従来の方式であることには、期限が決まっていない。DNSSEC、メール、SSH、HTTP/3、公開している署名用の鍵も同じである。
-- 「P-256 が破られた」と公式に言った人はいない。報告にそう書かない。何が見つかったのかは公表されていない。「安全」「危険」という判定も書かない。書くのは、どこで何を使っているかである。
-- SSH の結果は、サーバーが申し出ている方式の一覧である。実際にどれを使うかは、つなぐ側との組み合わせで決まる。
-- HTTP/3 は、Web の証明書を調べるときと同じ鍵交換を申し出て、決まった方式で判定している。
-- `--ct` の結果は発行の記録である。いまサーバーに入っている証明書とは限らない。認証局の鍵は、証明書に付いた署名からの推定である。crt.sh が証明書を返さなかった認証局は「調べられなかった」と出る。
-- RSA の鍵を使う認証局は、Chrome の発表の対象に入っていない。Chrome が望ましいとしているのは、P-384 か、3072 ビット以上の RSA の鍵を使う認証局である。
-- コマンドが見るのは、コマンドを動かした場所からつないだときに渡された証明書である。CDN は、つないできた相手や場所によって別の証明書を渡すことがある。
-- 認証局の証明書がサーバーから渡されなかったときは、署名の方式から認証局の鍵を推定している（JSON の `issuer.inferred` が `true`）。推定であることを報告に書く。
+## What you may write
 
-## 提供元への問い合わせの文面
+- The trigger is the joint statement that three U.S. government agencies (ONCD, NSA and CISA) issued on December 2, 2026. The joint statement does not name P-256. What set a date for P-256 is Chrome's announcement the next day.
+- Chrome's announcement covers CAs that use ECDSA P-256 keys. The date is March 15, 2027. The announcement was made on December 3, 2026.
+- No deadline has been set for a server certificate whose key is P-256 or for a key exchange that is classical. The same goes for DNSSEC, mail, SSH, HTTP/3 and published signing keys.
+- Nobody has officially said that "P-256 has been broken". Do not write that in the report. What was found has not been made public. Do not write a verdict of "safe" or "dangerous" either. What you write is what is used where.
+- The SSH result is the list of methods the server offers. Which one is actually used depends on the combination with the connecting side.
+- For HTTP/3, the command offers the same key exchange as when it checks the web certificate, and judges by the one that is settled on.
+- The `--ct` result is a record of issuance. It is not necessarily the certificate that is on the server now. The CA's key is inferred from the signature on the certificate. A CA for which crt.sh returned no certificate is shown as one that could not be looked up.
+- CAs that use RSA keys are not covered by Chrome's announcement. What Chrome regards as preferable is a CA that uses a P-384 key or an RSA key of 3072 bits or more.
+- What the command sees is the certificate presented when connecting from the place where the command was run. A CDN may present a different certificate depending on who connects and from where.
+- When the server did not send the CA's certificate, the CA's key is inferred from the signature algorithm (`issuer.inferred` in the JSON is `true`). State in the report that it is inferred.
+
+## Inquiry text for the provider
+
+The template below is in English. Render it in the language the user is writing in.
 
 ```
-お世話になっております。
-当社のサイト（＜サイトのアドレス＞）の証明書について、確認させてください。
+Hello,
 
-米政府の機関が 2026年12月2日に、いま使われている一部の暗号に影響する発見についての共同声明を出しました。
-その翌日に Chrome が、ECDSA P-256 の鍵を使う認証局を、2027年3月15日から信頼しない予定だと発表しています。
-確認したところ、当社のサイトの証明書を発行している認証局（＜認証局の名前＞）は、P-256 の鍵を使っていました。
+We would like to ask about the certificate for our site (<site address>).
 
-次の3点を教えてください。
-1. P-256 でない鍵を使う認証局の証明書に、いつ切り替わりますか。
-2. 切り替えのときに、当社の側で必要な作業はありますか。
-3. 認証局を当社の側で選ぶ設定はありますか。
+On December 2, 2026, U.S. government agencies issued a joint statement about findings that affect some of the cryptography in use today.
+The next day, Chrome announced that it plans to stop trusting certificate authorities that use ECDSA P-256 keys from March 15, 2027.
+When we checked, the certificate authority that issues the certificate for our site (<name of the certificate authority>) was using a P-256 key.
 
-参考：米政府の共同声明
+Please tell us the following three things.
+1. When will the certificate switch to one from a certificate authority that uses a key other than P-256?
+2. Is there any work we need to do on our side at the time of the switch?
+3. Is there a setting that lets us choose the certificate authority on our side?
+
+Reference: U.S. government joint statement
 https://www.cisa.gov/news-events/news/joint-statement-recent-advances-cryptographic-and-cybersecurity-capabilities
-参考：Chrome の発表
+Reference: Chrome's announcement
 https://blog.google/security/keeping-https-connections-safe-in-chrome/
 ```
 
-## 出典
+## Sources
 
-- ONCD・NSA・CISA の共同声明：Joint Statement on Recent Advances in Cryptographic and Cybersecurity Capabilities
+- Joint statement by ONCD, NSA and CISA: Joint Statement on Recent Advances in Cryptographic and Cybersecurity Capabilities
   https://www.cisa.gov/news-events/news/joint-statement-recent-advances-cryptographic-and-cybersecurity-capabilities
-- Chrome：Keeping HTTPS Connections Safe in Chrome
+- Chrome: Keeping HTTPS Connections Safe in Chrome
   https://blog.google/security/keeping-https-connections-safe-in-chrome/
-- Mozilla：Accelerating our post-quantum transition
+- Mozilla: Accelerating our post-quantum transition
   https://blog.mozilla.org/en/mozilla/post-quantum-transition/
