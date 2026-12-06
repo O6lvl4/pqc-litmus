@@ -11,8 +11,10 @@ import { normalizeHost, poolIndex } from "./host.js";
 import { checkKeys } from "./keys.js";
 
 // コンテナの中で実行するコマンド。最後にサイトの名前を足して使う。
-// 外向きの接続は、Nautra が 443 番ポートだけに絞る。
-const PROBE_COMMAND = ["nautra", "run", "--allow-net", "*:443", "--timeout", "30s", "/app/pqc-litmus-probe.wasm"];
+// 外向きの接続は、Nautra が 443 番ポートだけに絞る。メモリは 32 MiB までにする（8 MiB でも動く）。
+const PROBE_COMMAND = [
+  "nautra", "run", "--allow-net", "*:443", "--memory", "32m", "--timeout", "30s", "/app/pqc-litmus-probe.wasm",
+];
 const PROBE_TIMEOUT_MS = 28000;              // これを過ぎたら、確認のプロセスを止める
 const MAX_PARALLEL = 6;                      // コンテナ 1 つで同時に動かす確認の数
 const INACTIVITY_TIMEOUT_MS = 2 * 60 * 1000; // 使われなくなって 2 分でコンテナを止める
