@@ -1,29 +1,29 @@
-// pqc-litmus の API。
-// Worker が入口になり、実際にサイトへつなぐ処理はコンテナに任せる。
-// コンテナの中では、Nautra が Almide で書いた wasm（api/）を 1 回の確認につき 1 回動かす。
-// Worker の TCP ソケットは Cloudflare の IP 範囲につなげないので、Cloudflare の裏にあるサイトを
-// 調べるにはコンテナが要る。
-// DNS で見えるもの（dns.js）と、サイトが公開している署名用の鍵（keys.js）は、コンテナを使わずに
-// ここから調べて、同じ返事に足す。
+// The pqc-litmus API.
+// The Worker is the entrance; the connection to the site itself is left to a container.
+// Inside the container, Nautra runs the wasm written in Almide (api/) once for each check.
+// A Worker's TCP sockets cannot connect to Cloudflare's own IP ranges, so checking a site
+// behind Cloudflare needs the container.
+// What DNS shows (dns.js) and the signing keys a site publishes (keys.js) are checked from
+// here, without the container, and added to the same answer.
 import { DurableObject } from "cloudflare:workers";
 import { checkDns } from "./dns.js";
 import { isIpAddress, normalizeHost, poolIndex } from "./host.js";
 import { checkKeys } from "./keys.js";
 
-// コンテナの中で実行するコマンド。最後にサイトの名前を足して使う。
-// 外向きの接続は、Nautra が 443 番ポートだけに絞る。メモリは 32 MiB までにする（8 MiB でも動く）。
+// The command run inside the container; the site's name is added at the end.
+// Nautra holds outbound connections to port 443 and memory to 32 MiB (the probe runs in 8 MiB).
 const PROBE_COMMAND = [
   "nautra", "run", "--allow-net", "*:443", "--memory", "32m", "--timeout", "30s", "/app/pqc-litmus-probe.wasm",
 ];
-const PROBE_TIMEOUT_MS = 28000;              // これを過ぎたら、確認のプロセスを止める
-const MAX_PARALLEL = 6;                      // コンテナ 1 つで同時に動かす確認の数
-const INACTIVITY_TIMEOUT_MS = 2 * 60 * 1000; // 使われなくなって 2 分でコンテナを止める
-const POOL_SIZE = 2;                         // 同時に動かすコンテナの上限
-const CACHE_TTL_MS = 10 * 60 * 1000;         // 同じサイトの結果を使い回す時間
+const PROBE_TIMEOUT_MS = 28000;              // past this, the probe's process is stopped
+const MAX_PARALLEL = 6;                      // checks one container runs at the same time
+const INACTIVITY_TIMEOUT_MS = 2 * 60 * 1000; // a container is stopped after 2 minutes unused
+const POOL_SIZE = 2;                         // the most containers running at once
+const CACHE_TTL_MS = 10 * 60 * 1000;         // how long one site's result is reused
 const CACHE_MAX = 500;
-const EXTRA_TIMEOUT_MS = 7000;               // DNS と署名用の鍵の確認を待つ時間。越えたら「調べられなかった」にする
+const EXTRA_TIMEOUT_MS = 7000;               // how long DNS and the signing keys are waited for; past it they are "not checked"
 
-// 決めた時間までに終わらなかったとき、失敗したときは null を返す。
+// Resolves to null when the promise fails or is not done in time.
 function within(promise, ms) {
   return Promise.race([
     promise.catch(() => null),
@@ -58,7 +58,8 @@ export default {
         headers: { ...cors, "access-control-allow-methods": "GET", "access-control-max-age": "86400" },
       });
     }
-    // error は人が読む文、code はプログラムが読む符号。文は直したり訳したりしてよいが、符号は変えない。
+    // `error` is a sentence for a person; `code` is the word a program reads. The sentence
+    // may be reworded or translated; the code does not change.
     if (request.method !== "GET") return json({ error: "GET だけを受け付けます", code: "method_not_allowed" }, 405, cors);
 
     if (url.pathname === "/") {
@@ -109,7 +110,7 @@ export default {
   },
 };
 
-// コンテナ 1 つを受け持つ Durable Object。
+// The Durable Object that owns one container.
 export class Checker extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -133,7 +134,7 @@ export class Checker extends DurableObject {
       return new Response(hit.body, { status: hit.status });
     }
 
-    // コンテナの起動を待つあいだに、DNS と署名用の鍵の確認を進めておく。
+    // DNS and the signing keys are checked while the container starts.
     const extras = Promise.all([
       within(checkDns(host), EXTRA_TIMEOUT_MS),
       within(checkKeys(host), EXTRA_TIMEOUT_MS),
@@ -144,16 +145,17 @@ export class Checker extends DurableObject {
     });
     await this.starting;
 
-    // コンテナ 1 つで同時に動かす確認の数を絞る。あふれた分は、待たせずに断る。
+    // One container runs only so many checks at once; the rest are turned away, not queued.
     if (this.running >= MAX_PARALLEL) {
       return json({ error: "混み合っています。少し待ってから、もう一度試してください", code: "busy" }, 503);
     }
     this.running++;
     let text = "";
     try {
-      // サイトの名前は Worker の側で形を確かめてある。シェルを通さず、引数 1 つとして渡す。
-      // 確認のプログラムは、接続の待ち時間を自分では切れない。返事をしないサイトに当たったときは、
-      // ここの制限時間でプロセスごと止める。止めたときは、何も出力されていない。
+      // The Worker has already checked the shape of the site's name. It is passed as one
+      // argument, with no shell in between.
+      // The probe cannot cut short a connection it is waiting on. A site that never answers
+      // is stopped here, process and all, by this deadline; nothing has been printed then.
       const process = await container.exec([...PROBE_COMMAND, host], {
         stderr: "ignore",
         env: { HOME: "/home/nautra" },
@@ -188,14 +190,14 @@ export class Checker extends DurableObject {
       status = Number.isInteger(data.status) ? data.status : 502;
       delete data.status;
       if (status === 200) {
-        // 調べられなかった項目は null になる。証明書の結果は、それでも返す。
+        // What could not be checked is null; the certificate's result is returned all the same.
         const [dns, signingKeys] = await extras;
         data.dns = dns;
         data.signing_keys = signingKeys;
       }
       body = JSON.stringify(data);
     }
-    // つながらなかった結果（502、504）も、同じサイトへの連打を避けるために覚えておく。
+    // A site that was not reached (502, 504) is remembered too, so that it is not tried over and over.
     if (status === 200 || status === 502 || status === 504) {
       if (this.cache.size >= CACHE_MAX) this.cache.delete(this.cache.keys().next().value);
       this.cache.set(host, { at: Date.now(), status, body });
@@ -206,8 +208,8 @@ export class Checker extends DurableObject {
   async startAndWait() {
     const container = this.ctx.container;
     if (!container.running) {
-      // enableInternet を true にしないと、コンテナから外のサイトへつなげない。
-      // 外向きを 443 番だけに絞るのは、コンテナの中の Nautra（--allow-net '*:443'）がする。
+      // Without enableInternet the container cannot reach a site outside.
+      // Holding outbound connections to port 443 is Nautra's job inside it (--allow-net '*:443').
       container.start({
         image: container.images.base,
         instance: this.env.INSTANCE_TYPE || "basic",
@@ -215,7 +217,7 @@ export class Checker extends DurableObject {
       });
     }
     await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
-    // running は「起動を頼んだ」という意味なので、コマンドを 1 つ動かして使える状態かを確かめる。
+    // `running` means only that a start was asked for, so one command is run to see it is ready.
     const ready = await container.exec(["true"], { stdout: "ignore", stderr: "ignore" });
     if ((await ready.exitCode) !== 0) throw new Error("container cannot run commands");
   }

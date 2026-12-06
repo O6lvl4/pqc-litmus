@@ -1,9 +1,9 @@
-// node --test で動かす。外へはつながない。
+// Run with `node --test`. Nothing connects anywhere.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { altSvcHasH3, checkKeys, describeKeys, jwksUriOf } from "../src/keys.js";
 
-// 場所ごとの返事を用意しておく。用意していない場所は 404 で返す。
+// Replies prepared by address. An address with none prepared answers 404.
 function fakeSite(pages, seen = []) {
   return async (url, init) => {
     seen.push({ url, redirect: init?.redirect });
@@ -17,19 +17,19 @@ function fakeSite(pages, seen = []) {
 const EC_KEY = { kty: "EC", crv: "P-256", alg: "ES256", use: "sig", kid: "a", x: "eA", y: "eQ" };
 const RSA_KEY = { kty: "RSA", alg: "RS256", use: "sig", kid: "b", e: "AQAB", n: "A".repeat(342) };
 
-test("鍵の一覧から種類だけを取り出す", () => {
+test("only the kind of each key is taken from a list of keys", () => {
   assert.deepEqual(describeKeys({ keys: [EC_KEY, RSA_KEY, { kty: "OKP", crv: "Ed25519" }, null, { kid: "x" }] }), [
     { kty: "EC", crv: "P-256", alg: "ES256", use: "sig", bits: 0, p256: true },
     { kty: "RSA", crv: "", alg: "RS256", use: "sig", bits: 2048, p256: false },
     { kty: "OKP", crv: "Ed25519", alg: "", use: "", bits: 0, p256: false },
   ]);
-  assert.deepEqual(describeKeys({ keys: "ちがう形" }), []);
+  assert.deepEqual(describeKeys({ keys: "not that shape" }), []);
   assert.deepEqual(describeKeys(null), []);
-  // 画面に出すので、長い文字列や記号の入った値は落とす。
+  // These values are shown on a page, so a long string or one with symbols is dropped.
   assert.equal(describeKeys({ keys: [{ kty: "EC", crv: "<script>" }] })[0].crv, "");
 });
 
-test("鍵の一覧の場所は、https の公開されている名前だけを使う", () => {
+test("the keys are read only from an https address with a public name", () => {
   assert.equal(jwksUriOf({ jwks_uri: "https://keys.example.com/certs#x" }), "https://keys.example.com/certs");
   for (const bad of [
     "http://keys.example.com/certs",
@@ -45,14 +45,14 @@ test("鍵の一覧の場所は、https の公開されている名前だけを�
   assert.equal(jwksUriOf(null), "");
 });
 
-test("Alt-Svc ヘッダーから HTTP/3 の案内を読む", () => {
+test("an Alt-Svc header says whether HTTP/3 is advertised", () => {
   assert.equal(altSvcHasH3(['h3=":443"; ma=86400']), true);
   assert.equal(altSvcHasH3(['h2=":443"; ma=60, h3-29=":443"']), true);
   assert.equal(altSvcHasH3(['h2=":443"']), false);
   assert.equal(altSvcHasH3([null, undefined]), null);
 });
 
-test("設定に書いてある場所から鍵の一覧を読む", async () => {
+test("the keys are read from where the configuration says they are", async () => {
   const seen = [];
   const result = await checkKeys(
     "login.example.com",
@@ -71,7 +71,7 @@ test("設定に書いてある場所から鍵の一覧を読む", async () => {
   assert.equal(result.source, "https://keys.example.com/certs");
   assert.deepEqual(result.keys.map((k) => k.p256), [true, false]);
   assert.equal(result.alt_svc_h3, true);
-  // 別の場所へ飛ばす返事には、ついていかない。
+  // A reply that points somewhere else is not followed.
   assert.ok(seen.every((call) => call.redirect === "manual"));
   assert.deepEqual(seen.map((call) => call.url).sort(), [
     "https://keys.example.com/certs",
@@ -80,7 +80,7 @@ test("設定に書いてある場所から鍵の一覧を読む", async () => {
   ]);
 });
 
-test("決まった場所に置いてある鍵の一覧を読む", async () => {
+test("the keys are read from the usual place for them", async () => {
   const result = await checkKeys(
     "api.example.com",
     fakeSite({ "https://api.example.com/.well-known/jwks.json": { keys: [RSA_KEY] } }),
@@ -90,11 +90,11 @@ test("決まった場所に置いてある鍵の一覧を読む", async () => {
   assert.equal(result.alt_svc_h3, null);
 });
 
-test("鍵を公開していないサイト", async () => {
+test("a site that publishes no keys", async () => {
   const result = await checkKeys(
     "www.example.com",
     fakeSite({
-      // 別の場所へ飛ばす返事と、JSON でない返事は、見つからなかったものとして扱う。
+      // A reply that points somewhere else, and one that is not JSON, both count as none found.
       "https://www.example.com/.well-known/openid-configuration": new Response(null, {
         status: 302,
         headers: { location: "https://elsewhere.example.net/" },
@@ -105,7 +105,7 @@ test("鍵を公開していないサイト", async () => {
   assert.deepEqual(result, { found: false, source: "", keys: [], alt_svc_h3: null });
 });
 
-test("大きすぎる返事は読まない", async () => {
+test("a reply that is too large is not read", async () => {
   const result = await checkKeys(
     "big.example.com",
     fakeSite({
@@ -118,7 +118,7 @@ test("大きすぎる返事は読まない", async () => {
   assert.equal(result.found, false);
 });
 
-test("サイトにつなげなかったときは、見つからなかったことにしない", async () => {
+test("a site that could not be reached is not reported as having none", async () => {
   await assert.rejects(
     checkKeys("down.example.com", async () => {
       throw new Error("network");

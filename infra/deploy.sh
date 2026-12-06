@@ -1,22 +1,22 @@
 #!/bin/sh
-# Almide の wasm をビルドして、Worker とコンテナを Cloudflare にデプロイする。
-# 要るもの: almide、Node.js、動いている Docker。
-# 認証は wrangler login か、環境変数 CLOUDFLARE_API_TOKEN。
+# Builds the Almide wasm and deploys the Worker and its container to Cloudflare.
+# Needs: almide, Node.js, and Docker running.
+# Authentication: `wrangler login`, or the environment variable CLOUDFLARE_API_TOKEN.
 #
-# 環境変数（どれも省ける）:
-#   ALLOWED_ORIGINS  API を呼んでよいページのオリジン。カンマ区切り
-#   API_HOSTNAME     API に付ける独自ドメイン（例: pqc-litmus.example.com）。
-#                    Cloudflare に置いたドメインのサブドメインを書く。DNS のレコードは wrangler が作る。
-#                    terraform から呼ぶときは渡さない（main.tf がリソースとして管理する）。
+# Environment variables (all optional):
+#   ALLOWED_ORIGINS  the origins of the pages that may call the API, separated by commas
+#   API_HOSTNAME     a custom domain for the API (for example pqc-litmus.example.com):
+#                    a subdomain of a domain on Cloudflare. wrangler makes the DNS record.
+#                    Not passed when called from terraform (main.tf manages it as a resource).
 set -eu
 
 cd "$(dirname "$0")/.."
 
-echo "== Almide の wasm をビルドする"
+echo "== Building the Almide wasm"
 mkdir -p api/dist
 almide build api/src/main.almd --target wasm -o api/dist/pqc-litmus-probe.wasm
 
-echo "== Worker とコンテナをデプロイする"
+echo "== Deploying the Worker and its container"
 cd worker
 npm ci --no-audit --no-fund
 set --

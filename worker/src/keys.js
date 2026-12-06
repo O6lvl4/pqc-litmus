@@ -1,17 +1,17 @@
-// サイトが決まった場所に公開している、署名を確かめるための鍵の一覧（JWKS）を読む。
-// ログインや API のトークンに付ける署名の鍵で、Web の証明書とは別のもの。
+// Reads the list of keys a site publishes for checking its signatures (a JWKS).
+// These are the keys behind the signatures on login and API tokens: not the web certificate.
 //
-// 読むのは次の場所だけ。ほかのページは取得しない。
-//   https://サイト/.well-known/openid-configuration （鍵の一覧の場所が jwks_uri に書いてある）
-//   そこに書いてある鍵の一覧の場所（別のサイトのこともある）
-//   https://サイト/.well-known/jwks.json
+// Only these places are read; no other page is fetched.
+//   https://site/.well-known/openid-configuration  (its jwks_uri says where the keys are)
+//   the place written there (it may be another site)
+//   https://site/.well-known/jwks.json
 import { normalizeHost } from "./host.js";
 
 const MAX_BYTES = 256 * 1024;
 const TIMEOUT_MS = 5000;
 const MAX_KEYS = 50;
 
-// 返事の本文を、決めた大きさまでだけ読む。越えたら null を返す。
+// Reads a response body up to a set size, or returns null when it is larger.
 async function readCapped(response, max) {
   const reader = response.body?.getReader();
   if (!reader) return "";
@@ -36,7 +36,8 @@ async function readCapped(response, max) {
   return new TextDecoder().decode(all);
 }
 
-// JSON を取ってくる。なかったとき、JSON でなかったとき、別の場所へ飛ばされたときは json が null になる。
+// Fetches JSON. `json` is null when there was none, when it was not JSON, and when the reply
+// pointed somewhere else.
 async function getJson(fetcher, url) {
   const response = await fetcher(url, {
     redirect: "manual",
@@ -60,13 +61,13 @@ async function getJson(fetcher, url) {
 
 const short = (value) => (typeof value === "string" && /^[A-Za-z0-9._+-]{1,24}$/.test(value) ? value : "");
 
-// RSA の鍵の長さを、公開している数（n）の長さから出す。
+// The size of an RSA key, from the length of its public number (n).
 function rsaBits(n) {
   if (typeof n !== "string" || !/^[A-Za-z0-9_-]+$/.test(n)) return 0;
   return Math.floor((n.length * 3) / 4) * 8;
 }
 
-// 鍵の一覧から、種類だけを取り出す。鍵そのものは返さない。
+// From a list of keys, only what kind each one is. The keys themselves are not returned.
 export function describeKeys(jwks) {
   const keys = jwks && Array.isArray(jwks.keys) ? jwks.keys : [];
   return keys
@@ -87,7 +88,7 @@ export function describeKeys(jwks) {
     });
 }
 
-// 設定に書いてある鍵の一覧の場所。https の、公開されている名前のものだけを使う。
+// Where the configuration says the keys are. Only an https address with a public name is used.
 export function jwksUriOf(config) {
   if (!config || typeof config.jwks_uri !== "string" || config.jwks_uri.length > 500) return "";
   let url;
@@ -103,7 +104,7 @@ export function jwksUriOf(config) {
   return url.href;
 }
 
-// Alt-Svc ヘッダーに HTTP/3 の案内があるか。ヘッダーがなければ null（わからない）。
+// Whether an Alt-Svc header advertises HTTP/3. Null (not known) when there is no header.
 export function altSvcHasH3(values) {
   const seen = values.filter((v) => typeof v === "string");
   if (!seen.length) return null;
@@ -118,7 +119,7 @@ export async function checkKeys(host, fetcher = fetch) {
     getJson(fetcher, `${base}/.well-known/openid-configuration`).catch(() => null),
     getJson(fetcher, fallback).catch(() => null),
   ]);
-  // どちらの場所にもつなげなかったときは、「見つからなかった」ではなく「調べられなかった」にする。
+  // Neither place could be reached: that is "could not be checked", not "none found".
   if (!config && !direct) throw new Error("could not reach the site");
 
   const altSvc = altSvcHasH3([config?.altSvc, direct?.altSvc]);

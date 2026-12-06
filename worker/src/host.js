@@ -1,9 +1,10 @@
-// サイトの名前の扱い。Worker の外（Node.js のテスト）からも読めるように、ここだけ分けてある。
+// How a site's name is read. Kept apart so that it can be imported outside the Worker too
+// (the Node.js tests).
 
 const HOST_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
 
-// 入力からホスト名だけを取り出す。読めなければ空文字を返す。
-// 返した名前は、そのままコンテナの中のコマンドの引数になる。
+// Takes the host name out of what was typed, or returns "" when there is none to read.
+// The name returned becomes an argument of the command run inside the container, as it is.
 export function normalizeHost(input) {
   let s = String(input || "").trim().toLowerCase();
   if (!s || s.length > 300) return "";
@@ -18,11 +19,11 @@ export function normalizeHost(input) {
   if (url.port && url.port !== "443") return "";
   const host = url.hostname;
   if (!HOST_RE.test(host) || host.length > 253) return "";
-  if (/^[0-9.]+$/.test(host)) return ""; // IP アドレスは受けない
+  if (/^[0-9.]+$/.test(host)) return ""; // an IP address is not taken
   return host;
 }
 
-// 入力が IP アドレスだったか。名前として読めなかった理由を、返事で言い分けるのに使う。
+// Whether what was typed is an IP address: lets the answer say why no name could be read.
 export function isIpAddress(input) {
   let s = String(input || "").trim().toLowerCase();
   if (!s || s.length > 300) return false;
@@ -35,7 +36,7 @@ export function isIpAddress(input) {
   }
 }
 
-// 同じサイトは同じコンテナに回す（結果を覚えているのがコンテナごとなので）。
+// The same site goes to the same container, since each container remembers its own results.
 export function poolIndex(host, size) {
   let h = 0;
   for (let i = 0; i < host.length; i++) h = (h * 31 + host.charCodeAt(i)) >>> 0;

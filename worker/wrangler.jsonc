@@ -4,15 +4,15 @@
   "main": "src/index.js",
   "compatibility_date": "2026-12-05",
 
-  // 調べたサイトの名前が URL に入るので、リクエストのログは取らない。
+  // The name of the site being checked is in the URL, so requests are not logged.
   "observability": { "enabled": false },
 
   "vars": {
-    // API を呼んでよいページのオリジン。カンマ区切りで並べる。
+    // The origins of the pages that may call the API, separated by commas.
     "ALLOWED_ORIGINS": "https://o6lvl4.github.io"
   },
 
-  // 1 つの IP アドレスから、60 秒に 20 回まで。
+  // 20 requests in 60 seconds from one IP address.
   "ratelimits": [
     { "name": "RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } }
   ],
@@ -21,7 +21,7 @@
     {
       "class_name": "Checker",
       "scheduling_policy": "durable_object",
-      // build_context は、この設定ファイルから見た場所。リポジトリの一番上を渡す。
+      // build_context is relative to this file: the top of the repository.
       "images": { "base": { "dockerfile": "./Dockerfile", "build_context": ".." } }
     }
   ],

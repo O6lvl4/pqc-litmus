@@ -1,22 +1,22 @@
 variable "account_id" {
-  description = "デプロイ先の Cloudflare アカウントの ID"
+  description = "The ID of the Cloudflare account to deploy to"
   type        = string
 }
 
 variable "allowed_origins" {
-  description = "API を呼んでよいページのオリジン。カンマ区切りで並べる"
+  description = "The origins of the pages that may call the API, separated by commas"
   type        = string
   default     = "https://o6lvl4.github.io"
 }
 
 variable "hostname" {
-  description = "API に付ける独自ドメイン（例: pqc-litmus.example.com）。空なら workers.dev のアドレスで動く"
+  description = "A custom domain for the API (for example pqc-litmus.example.com). Empty: the API answers at its workers.dev address"
   type        = string
   default     = ""
 }
 
 variable "zone_id" {
-  description = "hostname のドメインが入っている Cloudflare のゾーンの ID。hostname を渡すときに要る"
+  description = "The ID of the Cloudflare zone that holds hostname's domain. Needed when hostname is given"
   type        = string
   default     = null
 }
