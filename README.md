@@ -131,7 +131,15 @@ $ terraform init
 $ terraform apply -var account_id=<アカウントの ID>
 ```
 
-Cloudflare の Terraform プロバイダー（v5.30.0 の時点）には、コンテナのイメージを載せるリソースがありません。そのため、wasm のビルドと `wrangler deploy` は、Terraform から `infra/deploy.sh` を呼んで実行しています。独自ドメインを付ける場合（`-var hostname=... -var zone_id=...`）は、Terraform のリソースで管理します。Terraform を使わずに `sh infra/deploy.sh` だけで出すこともできます。
+Cloudflare の Terraform プロバイダー（v5.30.0 の時点）には、コンテナのイメージを載せるリソースがありません。そのため、wasm のビルドと `wrangler deploy` は、Terraform から `infra/deploy.sh` を呼んで実行しています。独自ドメインを付ける場合（`-var hostname=... -var zone_id=...`）は、Terraform のリソースで管理します。
+
+Terraform を使わずに `sh infra/deploy.sh` だけで出すこともできます。このときは、`wrangler login` の認証がそのまま使えます。独自ドメインは環境変数で渡します。
+
+```
+$ API_HOSTNAME=pqc-litmus.example.com sh infra/deploy.sh
+```
+
+独自ドメインを付けると、workers.dev のアドレスは使われなくなります。
 
 デプロイしたら、出てきた URL を `web/src/config.ts` の `API_URL` に書きます。別のページから呼ぶ場合は、そのページのオリジンを `allowed_origins` に足します。
 
