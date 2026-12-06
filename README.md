@@ -216,7 +216,7 @@ So that the check page can check a site from its address alone, the repository i
 ```mermaid
 flowchart LR
   page["Check page<br>GitHub Pages"] -->|"Site address"| worker["Worker<br>Input check, rate limit"]
-  worker -->|"Runs the command once"| nautra["Nautra inside a container<br>Outbound: port 443 only"]
+  worker -->|"Runs the command once"| nautra["Nautra inside a container<br>Outbound: public addresses, port 443 only"]
   nautra --> probe["Almide wasm<br>Reads the first exchange of TLS"]
   probe -->|"TCP 443"| site["The site to check"]
   worker -->|"DNS queries"| doh["Public DNS<br>cloudflare-dns.com"]
@@ -225,7 +225,7 @@ flowchart LR
 
 - It does no cryptographic computation. When it speaks TLS 1.2 to a server, the server returns the certificate chain in plaintext. When it offers "X25519MLKEM768 only for key exchange" in TLS 1.3, a server that supports it returns the same number. It only reads these two replies, so it does not use OpenSSL. A server that accepts TLS 1.3 only sends its certificate encrypted, so the API cannot read it and the page says so; the command can check such a server.
 - A container is used because a Worker's TCP sockets cannot connect to Cloudflare's IP ranges. To check a site behind Cloudflare, the connection has to be made directly from a container.
-- Inside the container, [Nautra](https://github.com/Aid-On/nautra) runs the wasm. Nautra restricts outbound connections to port 443 only, and memory is limited to 32 MiB. The program resolves the name, and connects to the resolved addresses only when all of them are public addresses on the internet.
+- Inside the container, [Nautra](https://github.com/Aid-On/nautra) runs the wasm. Nautra restricts outbound connections to port 443 of public addresses on the internet (`--allow-net public:443`: this machine, private networks and the cloud's metadata address are refused), and memory is limited to 32 MiB. The program itself also resolves the name, and connects to the resolved addresses only when all of them are public addresses on the internet.
 - What is visible in DNS (the DNSSEC signature algorithm, CAA, the servers that receive mail, and the HTTP/3 advertisement) is checked by the Worker, which queries a public DNS service (`worker/src/dns.js`). It uses `cloudflare-dns.com` and does not connect to the target site.
 - For the list of signing keys, the Worker fetches and reads the site's `/.well-known/openid-configuration` and `/.well-known/jwks.json` (`worker/src/keys.js`). If the former gives the location of the key list (`jwks_uri`), the Worker reads that too. It does not fetch any other page. It does not follow replies that send it somewhere else (redirects), and it returns only the key types.
 - The Worker checks that the input has the form of a site name. Each IP address is limited to 20 requests per minute, and the result for the same site is reused for 10 minutes. It keeps no request logs.
@@ -257,7 +257,7 @@ After deploying, write the URL that is printed into `API_URL` in `web/src/config
 
 ```
 $ almide build api/src/main.almd --target wasm -o api/dist/pqc-litmus-probe.wasm
-$ nautra run --allow-net '*:443' api/dist/pqc-litmus-probe.wasm example.com
+$ nautra run --allow-net public:443 api/dist/pqc-litmus-probe.wasm example.com   # Nautra 0.2.0 or newer
 $ cd worker && npm ci && npx wrangler dev
 $ curl 'http://127.0.0.1:8787/check?host=example.com'
 ```

@@ -3,7 +3,7 @@
 // exchange X25519MLKEM768, without any cryptography: it sends hand-built TLS
 // ClientHello messages to port 443 and reads what comes back in the clear.
 //
-//   nautra run --allow-net '*:443' pqc-litmus-probe.wasm HOST
+//   nautra run --allow-net public:443 pqc-litmus-probe.wasm HOST
 //
 // HOST is what a person typed (a name, a name with :443, or a URL). The
 // answer is one JSON object on one line of stdout, and the exit code is 0

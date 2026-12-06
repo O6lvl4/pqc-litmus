@@ -216,7 +216,7 @@ $ pqc-litmus --ssh github.com
 ```mermaid
 flowchart LR
   page["检查页面<br>GitHub Pages"] -->|"网站的地址"| worker["Worker<br>检查输入、限制次数"]
-  worker -->|"执行一次命令"| nautra["容器中的 Nautra<br>出站仅限 443 号端口"]
+  worker -->|"执行一次命令"| nautra["容器中的 Nautra<br>出站仅限公共地址的 443 号端口"]
   nautra --> probe["Almide 的 wasm<br>读取 TLS 最初的交互"]
   probe -->|"TCP 443"| site["要检查的网站"]
   worker -->|"DNS 查询"| doh["公共 DNS<br>cloudflare-dns.com"]
@@ -225,7 +225,7 @@ flowchart LR
 
 - 不做密码运算。用 TLS 1.2 发起连接时，服务器会以明文返回证书链。用 TLS 1.3 提出“密钥交换只用 X25519MLKEM768”时，支持的服务器会返回相同的编号。只需读取这两个应答，所以没有使用 OpenSSL。只接受 TLS 1.3 的服务器会加密发送证书，因此 API 无法读取，页面也会如实提示；这样的服务器可以用命令检查。
 - 之所以使用容器，是因为 Worker 的 TCP 套接字无法连接 Cloudflare 的 IP 范围。要检查位于 Cloudflare 后面的网站，必须从容器直接连接。
-- 在容器中，由 [Nautra](https://github.com/Aid-On/nautra) 运行 wasm。Nautra 把出站连接限制为只能使用 443 号端口，内存上限为 32 MiB。程序先解析名称，只有解析出的地址全部是互联网上的公共地址时，才连接这些地址。
+- 在容器中，由 [Nautra](https://github.com/Aid-On/nautra) 运行 wasm。Nautra 把出站连接限制为只能连接互联网上公共地址的 443 号端口（`--allow-net public:443`：本机、私有网络和云的元数据地址会被拒绝），内存上限为 32 MiB。程序自身也会先解析名称，只有解析出的地址全部是互联网上的公共地址时，才连接这些地址。
 - 能从 DNS 看到的内容（DNSSEC 签名的算法、CAA、接收邮件的服务器、HTTP/3 的通告），由 Worker 查询公共 DNS 得到（`worker/src/dns.js`）。使用的是 `cloudflare-dns.com`，不连接对方的网站。
 - 签名密钥的列表，由 Worker 获取并读取网站的 `/.well-known/openid-configuration` 和 `/.well-known/jwks.json`（`worker/src/keys.js`）。如果前者写有密钥列表的位置（`jwks_uri`），也会读取那里。不获取其他页面。不跟随指向别处的应答（重定向），返回的只有密钥的类型。
 - Worker 会检查输入是否符合网站名称的形式。每个 IP 地址每分钟最多 20 次，同一网站的结果在 10 分钟内重复使用。不记录请求日志。
@@ -257,7 +257,7 @@ $ API_HOSTNAME=pqc-litmus.example.com sh infra/deploy.sh
 
 ```
 $ almide build api/src/main.almd --target wasm -o api/dist/pqc-litmus-probe.wasm
-$ nautra run --allow-net '*:443' api/dist/pqc-litmus-probe.wasm example.com
+$ nautra run --allow-net public:443 api/dist/pqc-litmus-probe.wasm example.com   # Nautra 0.2.0 或更高版本
 $ cd worker && npm ci && npx wrangler dev
 $ curl 'http://127.0.0.1:8787/check?host=example.com'
 ```

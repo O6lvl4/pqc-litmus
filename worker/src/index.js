@@ -11,9 +11,11 @@ import { isIpAddress, normalizeHost, poolIndex } from "./host.js";
 import { checkKeys } from "./keys.js";
 
 // The command run inside the container; the site's name is added at the end.
-// Nautra holds outbound connections to port 443 and memory to 32 MiB (the probe runs in 8 MiB).
+// Nautra holds outbound connections to port 443 of addresses on the public internet (`public`
+// leaves out this machine, private networks and the cloud's metadata address) and memory to
+// 32 MiB (the probe runs in 8 MiB). `public` needs Nautra 0.2.0 or newer.
 const PROBE_COMMAND = [
-  "nautra", "run", "--allow-net", "*:443", "--memory", "32m", "--timeout", "30s", "/app/pqc-litmus-probe.wasm",
+  "nautra", "run", "--allow-net", "public:443", "--memory", "32m", "--timeout", "30s", "/app/pqc-litmus-probe.wasm",
 ];
 const PROBE_TIMEOUT_MS = 28000;              // past this, the probe's process is stopped
 const MAX_PARALLEL = 6;                      // checks one container runs at the same time
@@ -209,7 +211,8 @@ export class Checker extends DurableObject {
     const container = this.ctx.container;
     if (!container.running) {
       // Without enableInternet the container cannot reach a site outside.
-      // Holding outbound connections to port 443 is Nautra's job inside it (--allow-net '*:443').
+      // Holding outbound connections to port 443 of public addresses is Nautra's job inside it
+      // (--allow-net public:443).
       container.start({
         image: container.images.base,
         instance: this.env.INSTANCE_TYPE || "basic",
