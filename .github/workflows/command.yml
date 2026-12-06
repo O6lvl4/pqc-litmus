@@ -1,0 +1,55 @@
+name: command
+
+# pqc-litmus コマンドを、配っている OS の実機でテストして、ビルドしたものを1回動かす。
+on:
+  push:
+    branches: [main]
+    paths: ["cmd/**", "go.mod", "go.sum", "tests/command-smoke.mjs", ".github/workflows/command.yml"]
+  pull_request:
+    paths: ["cmd/**", "go.mod", "go.sum", "tests/command-smoke.mjs", ".github/workflows/command.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - name: テストを動かす
+        run: |
+          go vet ./...
+          go test ./...
+      - name: ビルドして動かす
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          bin="$RUNNER_TEMP/pqc-litmus$(go env GOEXE)"
+          go build -trimpath -ldflags "-s -w -X main.version=v0.0.0-ci" -o "$bin" ./cmd/pqc-litmus
+          "$bin" --version
+          "$bin" --dns --http3 example.com
+          # -f のファイルは、Windows で作ったもの（改行が CRLF）でも読める。
+          printf 'example.com\r\n# コメント\r\n\r\nwww.cloudflare.com\r\n' > "$RUNNER_TEMP/hosts.txt"
+          "$bin" -f "$RUNNER_TEMP/hosts.txt" --save-json "$RUNNER_TEMP/saved.json" --json > "$RUNNER_TEMP/stdout.json"
+          node tests/command-smoke.mjs "$RUNNER_TEMP/saved.json" "$RUNNER_TEMP/stdout.json"
+      - name: PowerShell から動かす（Windows）
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bin = Join-Path $env:RUNNER_TEMP "pqc-litmus.exe"
+          & $bin example.com
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # PowerShell の > で保存したものが、どう読めるかを出す（失敗にはしない）。
+          & $bin --json example.com > (Join-Path $env:RUNNER_TEMP "redirected.json")
+          node tests/command-smoke.mjs --report-only (Join-Path $env:RUNNER_TEMP "redirected.json")
