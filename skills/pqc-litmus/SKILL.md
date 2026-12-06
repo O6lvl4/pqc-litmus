@@ -35,7 +35,10 @@ pqc-litmus -f domains.txt --markdown
 go run github.com/O6lvl4/pqc-litmus/cmd/pqc-litmus@latest --json example.com
 ```
 
-コマンドも Go もないときは、勝手に入れない。入れ方（Go を入れて `go install github.com/O6lvl4/pqc-litmus/cmd/pqc-litmus@latest`）を伝えて、どうするかを尋ねる。
+コマンドも Go もないときは、勝手に入れない。入れ方を伝えて、どうするかを尋ねる。入れ方は2つある。
+
+- 実行ファイルを取ってくる。Go は要らない。macOS（Apple シリコン）なら `curl -L https://github.com/O6lvl4/pqc-litmus/releases/latest/download/pqc-litmus_darwin_arm64.tar.gz | tar xz` で、いまのフォルダーに `pqc-litmus` ができる。ほかのマシンのファイルの名前と、Windows での取り方は、<https://github.com/O6lvl4/pqc-litmus#コマンド> にある。
+- Go を入れて、`go install github.com/O6lvl4/pqc-litmus/cmd/pqc-litmus@latest` を実行する。
 
 JSON の `verdict` は次の値を取る。
 

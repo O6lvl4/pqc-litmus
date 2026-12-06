@@ -2,15 +2,26 @@ name: release
 
 # v0.1.0 のようなタグを push すると、pqc-litmus の実行ファイルを作って、GitHub の Releases に置く。
 # Go も openssl も入っていないマシンでも、置いたファイルだけで動く。
+# 置いたあとで、それぞれの OS の実機に README の手順で取ってきて、動くことを確かめる。
+# すでに置いてあるものを確かめ直すときは、Actions の画面からタグを指定して動かす。
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 確かめ直すリリースのタグ（v0.1.0 など）
+        required: true
 
 permissions:
   contents: write
 
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
 jobs:
   release:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -29,7 +40,7 @@ jobs:
           for target in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
             os=${target%/*} arch=${target#*/}
             name=pqc-litmus; [ "$os" = windows ] && name=pqc-litmus.exe
-            GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=$GITHUB_REF_NAME" \
+            GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=$TAG" \
               -o "build/$os-$arch/$name" ./cmd/pqc-litmus
             # ファイルの名前にバージョンを入れない。releases/latest/download/ の URL が、いつも新しいものを指すようにするため。
             if [ "$os" = windows ]; then
@@ -42,4 +53,44 @@ jobs:
       - name: Releases に置く
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes
+          NOTES: |
+            Go を入れていないマシンでも、下のファイル1つで動きます。入れ方と使い方は、README の「コマンド」にあります。
+            https://github.com/${{ github.repository }}#コマンド
+        run: gh release create "$TAG" dist/* --title "$TAG" --notes "$NOTES" --generate-notes
+
+  # 置いたファイルを、README に書いた手順で取ってきて動かす。
+  try:
+    needs: release
+    if: ${{ !cancelled() && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, file: pqc-litmus_darwin_arm64.tar.gz }
+          - { os: macos-15-intel, file: pqc-litmus_darwin_amd64.tar.gz }
+          - { os: ubuntu-latest, file: pqc-litmus_linux_amd64.tar.gz }
+          - { os: ubuntu-24.04-arm, file: pqc-litmus_linux_arm64.tar.gz }
+          - { os: windows-latest, file: pqc-litmus_windows_amd64.zip }
+          - { os: windows-11-arm, file: pqc-litmus_windows_arm64.zip }
+    runs-on: ${{ matrix.os }}
+    env:
+      URL: https://github.com/${{ github.repository }}/releases/download/${{ inputs.tag || github.ref_name }}/${{ matrix.file }}
+    steps:
+      - name: 取ってきて動かす（macOS と Linux）
+        if: runner.os != 'Windows'
+        run: |
+          curl -fsSL "$URL" | tar xz
+          ./pqc-litmus --version | grep -F "pqc-litmus $TAG（"
+          ./pqc-litmus example.com
+      - name: 取ってきて動かす（Windows の PowerShell）
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          curl.exe -fsSLO $env:URL
+          tar -xf ${{ matrix.file }}
+          $shown = .\pqc-litmus.exe --version
+          if ($shown -notlike "pqc-litmus $env:TAG*") { Write-Output "バージョンが違う: $shown"; exit 1 }
+          .\pqc-litmus.exe example.com
+          exit $LASTEXITCODE

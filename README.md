@@ -74,7 +74,15 @@ $ curl -L https://github.com/O6lvl4/pqc-litmus/releases/latest/download/pqc-litm
 $ ./pqc-litmus example.com
 ```
 
-ほかのマシンでは、ファイルの名前を次のものに替えます。
+Windows では、PowerShell で次のようにします。
+
+```
+> curl.exe -LO https://github.com/O6lvl4/pqc-litmus/releases/latest/download/pqc-litmus_windows_amd64.zip
+> tar -xf pqc-litmus_windows_amd64.zip
+> .\pqc-litmus.exe example.com
+```
+
+ほかのマシンでは、ファイルの名前を次のものに替えます。どのファイルも、リリースのたびに、その OS の実機に上の手順で取ってきて、動くことを確かめています。
 
 | マシン | ファイル |
 | --- | --- |
