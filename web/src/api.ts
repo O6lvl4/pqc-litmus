@@ -2,14 +2,15 @@
 // API（worker/）は、証明書チェーンを PEM で、鍵交換を確かめた結果と一緒に返す。
 // 証明書の中身を読んで判定するのは、ブラウザの中の lib/pqc.js。
 
-import type { Cert, Failure, KxVerdict, Name, Result, Verdict } from "./App";
-import { API_URL, ARTICLE_URL } from "./config";
+import type { Cert, Dns, Failure, KxVerdict, Name, Result, SigningKeys, Verdict } from "./App";
+import { API_URL, ARTICLE_URL, SCRIPT_URL } from "./config";
 import { CHROME_DATE, analyze, isP256, keyLabel, normalizeHost } from "./lib/pqc.js";
 import type { PqcName } from "./lib/pqc.js";
 
 const API = String(import.meta.env.VITE_PQC_LITMUS_API || API_URL).replace(/\/+$/, "");
 
 export const articleUrl = ARTICLE_URL;
+export const scriptUrl = SCRIPT_URL;
 
 // 認証局が証明書を公開しているページ。組織の名前（O）で引く。
 const CA_PAGES: Record<string, string> = {
@@ -70,6 +71,9 @@ type ApiBody = {
   raw?: string; // openssl の出力をそのまま返す実装のとき
   error?: string;
   site?: { error?: string; kex?: { name: string; pq: boolean } | null };
+  // 証明書のほかに調べたこと。調べられなかったときは null、古い API では項目そのものがない。
+  dns?: Dns | null;
+  signing_keys?: SigningKeys | null;
 };
 
 // API の返事を、画面が使う形に直す。
@@ -128,6 +132,8 @@ export function toResult(host: string, body: ApiBody): Result | Failure {
       key_exchange,
       chrome_date: CHROME_DATE,
     },
+    dns: body.dns ?? null,
+    signing_keys: body.signing_keys ?? null,
   };
 }
 

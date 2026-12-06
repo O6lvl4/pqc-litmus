@@ -29,6 +29,7 @@ jobs:
       - name: テストを動かす
         run: |
           node tests/test.mjs
+          python3 -m unittest tests/test_script.py
           cd worker && node --test
       - name: ページをビルドする
         working-directory: web

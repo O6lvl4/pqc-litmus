@@ -3,8 +3,12 @@
 // コンテナの中では、Nautra が Almide で書いた wasm（api/）を 1 回の確認につき 1 回動かす。
 // Worker の TCP ソケットは Cloudflare の IP 範囲につなげないので、Cloudflare の裏にあるサイトを
 // 調べるにはコンテナが要る。
+// DNS で見えるもの（dns.js）と、サイトが公開している署名用の鍵（keys.js）は、コンテナを使わずに
+// ここから調べて、同じ返事に足す。
 import { DurableObject } from "cloudflare:workers";
+import { checkDns } from "./dns.js";
 import { normalizeHost, poolIndex } from "./host.js";
+import { checkKeys } from "./keys.js";
 
 // コンテナの中で実行するコマンド。最後にサイトの名前を足して使う。
 // 外向きの接続は、Nautra が 443 番ポートだけに絞る。
@@ -15,6 +19,15 @@ const INACTIVITY_TIMEOUT_MS = 2 * 60 * 1000; // 使われなくなって 2 分�
 const POOL_SIZE = 2;                         // 同時に動かすコンテナの上限
 const CACHE_TTL_MS = 10 * 60 * 1000;         // 同じサイトの結果を使い回す時間
 const CACHE_MAX = 500;
+const EXTRA_TIMEOUT_MS = 7000;               // DNS と署名用の鍵の確認を待つ時間。越えたら「調べられなかった」にする
+
+// 決めた時間までに終わらなかったとき、失敗したときは null を返す。
+function within(promise, ms) {
+  return Promise.race([
+    promise.catch(() => null),
+    new Promise((resolve) => setTimeout(() => resolve(null), ms)),
+  ]);
+}
 
 function json(body, status, headers) {
   return new Response(JSON.stringify(body), {
@@ -105,6 +118,12 @@ export class Checker extends DurableObject {
       return new Response(hit.body, { status: hit.status });
     }
 
+    // コンテナの起動を待つあいだに、DNS と署名用の鍵の確認を進めておく。
+    const extras = Promise.all([
+      within(checkDns(host), EXTRA_TIMEOUT_MS),
+      within(checkKeys(host), EXTRA_TIMEOUT_MS),
+    ]);
+
     this.starting ??= this.startAndWait().finally(() => {
       this.starting = undefined;
     });
@@ -149,6 +168,12 @@ export class Checker extends DurableObject {
       }
       status = Number.isInteger(data.status) ? data.status : 502;
       delete data.status;
+      if (status === 200) {
+        // 調べられなかった項目は null になる。証明書の結果は、それでも返す。
+        const [dns, signingKeys] = await extras;
+        data.dns = dns;
+        data.signing_keys = signingKeys;
+      }
       body = JSON.stringify(data);
     }
     // つながらなかった結果（502、504）も、同じサイトへの連打を避けるために覚えておく。

@@ -1,5 +1,5 @@
-import { FormEvent, useEffect, useRef, useState } from "react";
-import { articleUrl, fetchCheck } from "./api";
+import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
+import { articleUrl, fetchCheck, scriptUrl } from "./api";
 
 export type Verdict = "affected" | "not_affected" | "unknown";
 export type KxVerdict = "post_quantum_hybrid" | "classical" | "unknown";
@@ -32,6 +32,32 @@ export type Result = {
     key_exchange: KxVerdict;
     chrome_date: string;
   };
+  dns: Dns | null;
+  signing_keys: SigningKeys | null;
+};
+// DNS で見えたこと。引けなかった項目は null になる。
+export type Dns = {
+  zone: string;
+  dnssec: { signed: boolean; zones: { zone: string; algorithms: number[]; keys: string[] }[] } | null;
+  caa: { at: string; issue: string[]; issuewild: string[]; issue_none: boolean } | null;
+  mail: { domain: string; hosts: string[]; accepts_mail: boolean } | null;
+  http3: { advertised: boolean } | null;
+};
+// サイトが公開している、署名を確かめるための鍵の一覧。
+export type SigningKey = {
+  kty: string;
+  crv: string;
+  alg: string;
+  use: string;
+  bits: number;
+  p256: boolean;
+};
+export type SigningKeys = {
+  found: boolean;
+  source: string;
+  keys: SigningKey[];
+  // サーバーの返事に HTTP/3 の案内があったか。返事にその欄がなければ null
+  alt_svc_h3: boolean | null;
 };
 export type Failure = { error: { code: string; message: string } };
 
@@ -129,15 +155,18 @@ function Facts({ result }: { result: Result }) {
   );
 }
 
+// value の代わりに children を渡すと、値のところに一覧やタグを置けます。
 function Fact({
   label,
   value,
+  children,
   note,
   strong,
   sourceUrl,
 }: {
   label: string;
-  value: string;
+  value?: string;
+  children?: ReactNode;
   note?: string;
   strong?: Verdict;
   sourceUrl?: string;
@@ -146,7 +175,7 @@ function Fact({
     <div className={`fact ${strong ? `strong ${strong}` : ""}`}>
       <dt>{label}</dt>
       <dd>
-        <span className="mono value">{value}</span>
+        {children ?? <span className="mono value">{value}</span>}
         {note && <span className="note">{note}</span>}
         {sourceUrl && (
           <a className="source-link mono" href={sourceUrl} target="_blank" rel="noreferrer">
@@ -158,6 +187,239 @@ function Fact({
         )}
       </dd>
     </div>
+  );
+}
+
+// 証明書と鍵交換のほかに調べたこと。
+// どれも日付の決まった変更がないので、判定は出さずに、見えたことだけを並べます。
+// P-256 が出てきたところは、証明書チェーンの印と同じ色で示します。
+const UNKNOWN = "わかりませんでした";
+
+function Tag({ children, p256 }: { children: ReactNode; p256?: boolean }) {
+  return <span className={p256 ? "tag p256" : "tag"}>{children}</span>;
+}
+
+function DnssecFact({ dns }: { dns: Dns | null }) {
+  const label = "DNSSEC の署名";
+  const dnssec = dns?.dnssec;
+  if (!dnssec) return <Fact label={label} value={UNKNOWN} />;
+  if (!dnssec.signed)
+    return (
+      <Fact
+        label={label}
+        value="使っていません"
+        note="DNSSEC は、DNS の答えに署名を付ける仕組みです。このサイトの名前には、署名が付いていません。"
+      />
+    );
+  return (
+    <Fact label={label} note="DNSSEC は、DNS の答えに署名を付ける仕組みです。">
+      <ul className="zones">
+        {dnssec.zones.map((item, index) => (
+          <li key={item.zone}>
+            <span className="mono">{item.zone}</span>
+            {item.keys.map((key) => (
+              <Tag key={key} p256={key === "P-256"}>
+                {key}
+              </Tag>
+            ))}
+            {index > 0 && <span className="where">上位のドメイン</span>}
+          </li>
+        ))}
+      </ul>
+    </Fact>
+  );
+}
+
+const keyKind = (key: SigningKey) =>
+  key.kty === "RSA"
+    ? key.bits
+      ? `RSA ${key.bits} ビット`
+      : "RSA"
+    : key.crv || (key.kty === "EC" ? "楕円曲線" : key.kty);
+
+function KeysFact({ keys }: { keys: SigningKeys | null }) {
+  const label = "公開している署名用の鍵";
+  if (!keys) return <Fact label={label} value="調べられませんでした" />;
+  if (!keys.found)
+    return (
+      <Fact
+        label={label}
+        value="見つかりませんでした"
+        note="鍵の一覧が置かれる決まった場所（/.well-known/openid-configuration と /.well-known/jwks.json）に、鍵の一覧はありませんでした。"
+      />
+    );
+  // 種類ごとに数える。
+  const kinds = new Map<string, { count: number; p256: boolean }>();
+  for (const key of keys.keys) {
+    const kind = kinds.get(keyKind(key)) || { count: 0, p256: key.p256 };
+    kinds.set(keyKind(key), { count: kind.count + 1, p256: kind.p256 || key.p256 });
+  }
+  return (
+    <Fact
+      label={label}
+      note="ログインや API のトークンに付ける署名を確かめるための鍵です。"
+      sourceUrl={keys.source}
+    >
+      <span className="tags">
+        {[...kinds].map(([kind, { count, p256 }]) => (
+          <Tag key={kind} p256={p256}>
+            {kind}
+            <small>{count} 本</small>
+          </Tag>
+        ))}
+      </span>
+    </Fact>
+  );
+}
+
+function CaaFact({ dns }: { dns: Dns | null }) {
+  const label = "証明書を出してよい認証局";
+  const caa = dns?.caa;
+  if (!caa) return <Fact label={label} value={UNKNOWN} />;
+  if (caa.issue_none)
+    return (
+      <Fact
+        label={label}
+        value="どの認証局にも許していません"
+        note="DNS の CAA という設定です。この設定のままでは、新しい証明書を出せません。"
+      />
+    );
+  if (!caa.issue.length)
+    return (
+      <Fact
+        label={label}
+        value="指定なし"
+        note="DNS の CAA という設定がありません。どの認証局でも、このサイトの証明書を出せます。"
+      />
+    );
+  return (
+    <Fact
+      label={label}
+      note="DNS の CAA という設定です。ここにある認証局だけが、このサイトの証明書を出せます。認証局を替えるときは、この設定も直します。"
+    >
+      <span className="tags">
+        {caa.issue.map((name) => (
+          <Tag key={name}>{name}</Tag>
+        ))}
+      </span>
+    </Fact>
+  );
+}
+
+function MailFact({ dns }: { dns: Dns | null }) {
+  const label = "メールを受けるサーバー";
+  const mail = dns?.mail;
+  if (!mail) return <Fact label={label} value={UNKNOWN} />;
+  if (!mail.accepts_mail)
+    return (
+      <Fact
+        label={label}
+        value="なし"
+        note={`${mail.domain} には、メールを受けるサーバーの設定がありません。`}
+      />
+    );
+  return (
+    <Fact
+      label={label}
+      note={`${mail.domain} 宛てのメールを受けます。証明書と鍵交換は、サイトとは別に決まります。`}
+    >
+      <ul className="hosts mono">
+        {mail.hosts.map((host) => (
+          <li key={host}>{host}</li>
+        ))}
+      </ul>
+    </Fact>
+  );
+}
+
+function Http3Fact({ dns, keys }: { dns: Dns | null; keys: SigningKeys | null }) {
+  const label = "HTTP/3";
+  const inDns = dns?.http3?.advertised;
+  const inReply = keys?.alt_svc_h3;
+  if (inDns || inReply)
+    return (
+      <Fact
+        label={label}
+        value="案内しています"
+        note="HTTP/3 は、QUIC という別の経路を使います。鍵交換の設定が、上の結果と違うことがあります。"
+      />
+    );
+  if (inDns === false || inReply === false)
+    return (
+      <Fact
+        label={label}
+        value="案内していません"
+        note={
+          inDns === false && inReply === false
+            ? "DNS にも、サーバーの返事にも、HTTP/3 の案内がありませんでした。"
+            : inDns === false
+              ? "DNS に、HTTP/3 の案内がありませんでした。"
+              : "サーバーの返事に、HTTP/3 の案内がありませんでした。"
+        }
+      />
+    );
+  return <Fact label={label} value={UNKNOWN} />;
+}
+
+// このカードの中で、P-256 が見つかった場所。
+function p256Places(dns: Dns | null, keys: SigningKeys | null) {
+  const places: string[] = [];
+  const zones = dns?.dnssec?.zones || [];
+  if (zones[0]?.keys.includes("P-256")) places.push("DNSSEC の署名");
+  else if (zones.some((item) => item.keys.includes("P-256")))
+    places.push("DNSSEC の署名（上位のドメイン）");
+  if (keys?.keys.some((key) => key.p256)) places.push("公開している署名用の鍵");
+  return places;
+}
+
+function Others({ result }: { result: Result }) {
+  const { dns, signing_keys: keys } = result;
+  // 古い API は、この項目を返さない。
+  if (!dns && !keys) return null;
+  const places = p256Places(dns, keys);
+  return (
+    <section className="card facts-card others" aria-labelledby="others-title">
+      <h2 id="others-title">証明書のほかに調べたこと</h2>
+      <p className="lead">
+        Web の証明書のほかで、P-256 が使われている場所を調べました。日付の決まった変更はありません。
+      </p>
+      {places.length > 0 ? (
+        <p className="found p256">
+          <span aria-hidden="true">!</span>
+          P-256 を使っている場所：{places.join("、")}
+        </p>
+      ) : (
+        dns?.dnssec &&
+        keys && (
+          <p className="found">
+            DNSSEC の署名と、公開している署名用の鍵には、P-256 は見つかりませんでした。
+          </p>
+        )
+      )}
+      <h3 className="group-title">署名に使っている鍵</h3>
+      <dl>
+        <DnssecFact dns={dns} />
+        <KeysFact keys={keys} />
+      </dl>
+      <h3 className="group-title">認証局の指定</h3>
+      <dl>
+        <CaaFact dns={dns} />
+      </dl>
+      <h3 className="group-title">このページでは調べない経路</h3>
+      <dl>
+        <MailFact dns={dns} />
+        <Http3Fact dns={dns} keys={keys} />
+      </dl>
+      <p className="foot">
+        <span>メールサーバー、SSH、HTTP/3 の鍵交換は、スクリプトで調べられます。</span>
+        <a className="source-link" href={scriptUrl} target="_blank" rel="noreferrer">
+          <span>スクリプトの使い方</span>
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M6 3.5H3.5v9h9V10M8.5 3.5h4v4M12.2 3.8 7 9" />
+          </svg>
+        </a>
+      </p>
+    </section>
   );
 }
 
@@ -207,6 +469,7 @@ function ResultView({ result }: { result: Result }) {
   return (
     <div className="results">
       <Facts result={result} />
+      <Others result={result} />
       <Chain result={result} />
       <footer className="notes">
         <p>
@@ -221,7 +484,11 @@ function ResultView({ result }: { result: Result }) {
           見ているのは <code>openssl s_client -connect サイト:443 -servername サイト</code>{" "}
           で見られるものと同じです。サーバーが送ってきた証明書だけを見ていて、ブラウザが持っているルート認証局の証明書の鍵は見ていません。
         </p>
-        <p>調べるのは接続の最初のやりとりだけで、ページの中身は取得しません。</p>
+        <p>
+          証明書と鍵交換は、接続の最初のやりとりだけを見て調べています。ページの中身は取得しません。ほかに読むのは、公開の
+          DNS の答えと、署名用の鍵の一覧だけです。鍵の一覧は、置き場所として決まっている /.well-known/
+          の下の2つと、そこに書いてある場所を見ます。
+        </p>
         <p>
           きっかけは、米政府の3つの機関（ONCD・NSA・CISA）が 2026年12月2日に出した共同声明です。米国の
           AI
