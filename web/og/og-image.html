@@ -1,15 +1,19 @@
 <!doctype html>
 <!--
-  SNS などに貼ったときに出る画像（web/public/og.png、1200×630）のもと。
-  文字や色を変えたら、Chrome で撮り直す:
+  The source of the images shown when the site is shared (1200×630), one per language:
+  web/public/og.png (English), og-ja.png and og-zh.png. After changing the words or the
+  colours, take them again with Chrome:
 
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new \
-      --hide-scrollbars --force-device-scale-factor=1 --window-size=1200,630 \
-      --screenshot=web/public/og.png "file://$PWD/web/og/og-image.html"
+    for lang in en ja zh; do
+      out=web/public/og-$lang.png; [ $lang = en ] && out=web/public/og.png
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new \
+        --hide-scrollbars --force-device-scale-factor=1 --window-size=1200,630 \
+        --screenshot=$out "file://$PWD/web/og/og-image.html?lang=$lang"
+    done
 
-  色は web/src/index.css の明るい画面の値と同じ。
+  The colours are the light theme's values in web/src/index.css.
 -->
-<html lang="ja">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <style>
@@ -25,6 +29,9 @@
         color: #0b1628;
         background: #f6f7f9;
         font-family: -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+      }
+      :lang(zh) body {
+        font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
       }
       .brand {
         display: flex;
@@ -119,11 +126,24 @@
       <span class="strip"><i></i><i></i></span>
       <span>litmus</span>
     </div>
-    <h1>サイトの証明書と鍵交換を<strong>確かめる</strong></h1>
+    <h1 id="title"><strong>Check</strong> a site's certificate and key exchange</h1>
     <div class="form">
       <span>https://example.com</span>
-      <b>確かめる</b>
+      <b id="button">Check</b>
     </div>
     <p class="address">o6lvl4.github.io/pqc-litmus</p>
+    <script>
+      // The words of each language, the same as the page's (web/src/i18n/).
+      const words = {
+        ja: { title: "サイトの証明書と鍵交換を<strong>確かめる</strong>", button: "確かめる" },
+        zh: { title: "<strong>检查</strong>网站的证书和密钥交换", button: "检查" },
+      };
+      const lang = new URLSearchParams(location.search).get("lang");
+      if (words[lang]) {
+        document.documentElement.lang = lang === "zh" ? "zh-Hans" : lang;
+        document.getElementById("title").innerHTML = words[lang].title;
+        document.getElementById("button").textContent = words[lang].button;
+      }
+    </script>
   </body>
 </html>

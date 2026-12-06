@@ -1,7 +1,12 @@
 @import "tailwindcss";
 
+/* The colour theme is the data-theme attribute on <html>: "light" or "dark".
+   The script in index.html sets it before the first paint, from the visitor's
+   choice or from the device, and src/App.tsx keeps it in step. */
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
+  /* The text font. Each language names the fonts that have its glyphs. */
+  --font-text: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   --bg: #f6f7f9;
   --surface: #ffffff;
   --raised: #ffffff;
@@ -28,34 +33,39 @@
   --tint: rgba(40, 85, 246, 0.06);
   --shadow: rgba(24, 50, 96, 0.09);
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #070f1e;
-    --surface: #0b1628;
-    --raised: #111f34;
-    --text: #f4f7fb;
-    --muted: #bfcbe0;
-    --border: #263753;
-    --strong: #4a5f7d;
-    --accent: #7ea2ff;
-    --accent-hover: #8fb0ff;
-    --orange: #e4bd63;
-    --orange-bg: #251f13;
-    --orange-border: #8e6f29;
-    --green: #79c59d;
-    --green-bg: #14271f;
-    --green-border: #3b8c65;
-    --gray: #c3d0e6;
-    --gray-bg: #141f31;
-    --gray-border: #63728a;
-    --focus: #7ea2ff;
-    --button-bg: #f4f7fb;
-    --button-text: #0b1628;
-    --button-border: #f4f7fb;
-    --button-hover: #d9e1ee;
-    --tint: rgba(126, 162, 255, 0.09);
-    --shadow: rgba(0, 0, 0, 0.24);
-  }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #070f1e;
+  --surface: #0b1628;
+  --raised: #111f34;
+  --text: #f4f7fb;
+  --muted: #bfcbe0;
+  --border: #263753;
+  --strong: #4a5f7d;
+  --accent: #7ea2ff;
+  --accent-hover: #8fb0ff;
+  --orange: #e4bd63;
+  --orange-bg: #251f13;
+  --orange-border: #8e6f29;
+  --green: #79c59d;
+  --green-bg: #14271f;
+  --green-border: #3b8c65;
+  --gray: #c3d0e6;
+  --gray-bg: #141f31;
+  --gray-border: #63728a;
+  --focus: #7ea2ff;
+  --button-bg: #f4f7fb;
+  --button-text: #0b1628;
+  --button-border: #f4f7fb;
+  --button-hover: #d9e1ee;
+  --tint: rgba(126, 162, 255, 0.09);
+  --shadow: rgba(0, 0, 0, 0.24);
+}
+:root:lang(ja) {
+  --font-text: "Hiragino Sans", "Yu Gothic", "Noto Sans JP", sans-serif;
+}
+:root:lang(zh) {
+  --font-text: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
 }
 @layer base {
   html {
@@ -66,9 +76,13 @@
     min-width: 320px;
     color: var(--text);
     background: var(--bg);
-    font-family: "Hiragino Sans", "Yu Gothic", "Noto Sans JP", sans-serif;
+    font-family: var(--font-text);
     font-size: 16px;
     line-height: 1.8;
+  }
+  /* Japanese and Chinese text is set with more room between lines than Latin text needs. */
+  :lang(en) body {
+    line-height: 1.65;
   }
   button,
   input,
@@ -94,10 +108,89 @@
   white-space: nowrap;
   border: 0;
 }
+/* Running text in Latin script needs less room between lines than Japanese or Chinese. */
+:lang(en) .intro p,
+:lang(en) .card > .lead,
+:lang(en) .card > .foot,
+:lang(en) .inline-verdict p,
+:lang(en) .notes {
+  line-height: 1.65;
+}
+/* The bar at the top: the site's name, the language switch and the colour theme.
+   It stays put while the page scrolls, on the ground's own colour so nothing shows through. */
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+.site-header-inner {
+  display: flex;
+  width: min(100% - 40px, 760px);
+  height: 56px;
+  margin: auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.site-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+/* The pieces of a group share one panel. */
+.locale-switcher,
+.theme-toggle {
+  display: flex;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--raised);
+}
+.locale-btn,
+.theme-btn {
+  display: flex;
+  height: 30px;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  text-decoration: none;
+  outline-offset: -3px;
+  transition:
+    color 120ms ease,
+    background-color 120ms ease;
+}
+.locale-btn {
+  padding: 0 10px;
+}
+.theme-btn {
+  width: 32px;
+}
+.theme-btn svg {
+  width: 14px;
+  height: 14px;
+}
+.locale-btn + .locale-btn,
+.theme-btn + .theme-btn {
+  border-left: 1px solid var(--border);
+}
+a.locale-btn:hover,
+.theme-btn:hover {
+  color: var(--text);
+}
+.locale-btn.active,
+.theme-btn[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--tint);
+}
 .shell {
   width: min(100% - 40px, 760px);
   margin: auto;
-  padding: 72px 0 64px;
+  padding: 52px 0 64px;
 }
 .hero {
   padding-bottom: 38px;
@@ -108,7 +201,7 @@
   max-width: 680px;
   margin-bottom: 38px;
 }
-/* サイトの名前がいちばん大きく、その下の見出しは添え書きの大きさにする。 */
+/* The site's name is the largest thing; the heading under it is the size of a caption. */
 .brand {
   display: inline-flex;
   align-items: center;
@@ -126,7 +219,22 @@
   color: var(--muted);
   font-weight: 500;
 }
-/* 名前のハイフンを、色の付く場所が2つある試験紙として描く。大きさは文字に合わせて変わる。 */
+/* The same name in the bar at the top. */
+.brand.small {
+  margin-bottom: 0;
+  font-size: 17px;
+  letter-spacing: -0.02em;
+}
+/* On a narrow screen the bar keeps only the test strip, so the switches fit. */
+@media (max-width: 420px) {
+  .brand.small {
+    font-size: 21px;
+  }
+  .brand.small > span:not(.strip) {
+    display: none;
+  }
+}
+/* The hyphen in the name is drawn as a test strip with two places that take colour. It scales with the text. */
 .brand .strip {
   display: inline-flex;
   width: 1.22em;
@@ -222,14 +330,14 @@
 .form input:hover {
   border-color: var(--accent);
 }
-/* 入力欄のフォーカスは、ほかの部品より淡くする。枠の色と、薄い輪で示す。 */
+/* The input's focus is paler than the other parts': a border colour and a faint ring. */
 .form input:focus-visible {
   border-color: color-mix(in srgb, var(--accent) 60%, var(--strong));
   outline: 3px solid color-mix(in srgb, var(--focus) 22%, transparent);
   outline-offset: 0;
   box-shadow: none;
 }
-/* 「確かめる」のボタンは白を基調にする。明るい画面では白地に濃い字と枠、暗い画面では白地に濃い字。 */
+/* The Check button is white: dark text and border on white in the light theme, dark text on white in the dark theme. */
 .form button {
   display: inline-flex;
   min-width: 124px;
@@ -452,9 +560,9 @@
 .facts-card > dl {
   border-top: 1px solid var(--border);
 }
-/* 「証明書のほかに調べたこと」のカード。
-   項目を 3 つのまとまりに分けて、まとまりごとに小さな見出しを置く。
-   P-256 が出てきたところは、証明書チェーンの印と同じ色で示す。 */
+/* The "Other things we checked" card.
+   Its items are in three groups, each under a small heading.
+   Where P-256 turns up, it gets the same colour as the mark in the certificate chain. */
 .card > .lead {
   padding: 0 24px 16px;
   color: var(--muted);
@@ -533,7 +641,7 @@
   background: var(--orange-bg);
 }
 .tag small {
-  font-family: "Hiragino Sans", "Yu Gothic", sans-serif;
+  font-family: var(--font-text);
   font-size: 12px;
   font-weight: 500;
   letter-spacing: 0;
@@ -623,7 +731,7 @@
 .note {
   margin-top: 3px;
   color: var(--muted);
-  font-family: "Hiragino Sans", "Yu Gothic", sans-serif;
+  font-family: var(--font-text);
   font-size: 13px;
   font-weight: 500;
   letter-spacing: 0;
@@ -724,7 +832,7 @@
   margin-top: 14px;
   padding-top: 14px;
   border-top: 1px solid color-mix(in srgb, currentColor 20%, transparent);
-  font-family: "Hiragino Sans", "Yu Gothic", sans-serif;
+  font-family: var(--font-text);
   letter-spacing: 0;
 }
 .inline-verdict h3 {

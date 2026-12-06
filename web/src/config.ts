@@ -1,12 +1,13 @@
-// このサイトの設定。
+// Settings for this site.
 
-// アドレスを調べる API（worker/ をデプロイしたもの）の URL。
-// 自分のところで API を動かすときは、ここを書き換える。
-// 手元で試すときは、web/.env.local に VITE_PQC_LITMUS_API=http://127.0.0.1:8787 と書くと、そちらが使われる。
+// The URL of the API that checks an address (worker/, deployed).
+// When you run the API yourself, change this.
+// To try it locally, write VITE_PQC_LITMUS_API=http://127.0.0.1:8787 in web/.env.local and that is used instead.
 export const API_URL = "https://pqc-litmus.aid-on.org";
 
-// 解説の記事の URL。空のあいだは、リンクを出さない。
+// The URL of the explainer article. While it is empty, no link is shown.
 export const ARTICLE_URL = "";
 
-// 手元で動かすコマンド（pqc-litmus）の説明の URL。ページでは調べられない経路の案内に使う。
-export const SCRIPT_URL = "https://github.com/O6lvl4/pqc-litmus#コマンド";
+// The repository. The page links to the README there for the routes it cannot
+// check itself; each language links to its own README (src/i18n/).
+export const REPO_URL = "https://github.com/O6lvl4/pqc-litmus";

@@ -1,0 +1,36 @@
+{
+  "default": "en",
+  "storageKey": "pqc-litmus-language",
+  "languages": {
+    "en": {
+      "label": "EN",
+      "name": "English",
+      "htmlLang": "en",
+      "ogLocale": "en_US",
+      "title": "pqc-litmus | Check a site's certificate and key exchange",
+      "description": "Enter a site's URL to check the key of the certificate authority behind its certificate and its key exchange. See quickly whether the site is affected by the change that was given a date after the U.S. government's announcement.",
+      "image": "og.png",
+      "imageAlt": "pqc-litmus: check a site's certificate and key exchange"
+    },
+    "ja": {
+      "label": "日本語",
+      "name": "日本語",
+      "htmlLang": "ja",
+      "ogLocale": "ja_JP",
+      "title": "pqc-litmus | サイトの証明書と鍵交換を確かめる",
+      "description": "サイトURLを入力するだけで、証明書の認証局鍵と鍵交換方式を確認できます。米政府の発表のあとに日付が決まった変更の対象かどうかを、手早く把握できます。",
+      "image": "og-ja.png",
+      "imageAlt": "pqc-litmus：サイトの証明書と鍵交換を確かめる"
+    },
+    "zh": {
+      "label": "中文",
+      "name": "中文",
+      "htmlLang": "zh-Hans",
+      "ogLocale": "zh_CN",
+      "title": "pqc-litmus | 检查网站的证书和密钥交换",
+      "description": "只需输入网站 URL，即可查看其证书的颁发机构密钥和密钥交换方式，快速了解网站是否受美国政府公告之后确定日期的变更影响。",
+      "image": "og-zh.png",
+      "imageAlt": "pqc-litmus：检查网站的证书和密钥交换"
+    }
+  }
+}

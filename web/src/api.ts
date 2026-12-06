@@ -1,18 +1,33 @@
-// 画面から API を呼ぶところ。
-// API（worker/）は、証明書チェーンを PEM で、鍵交換を確かめた結果と一緒に返す。
-// 証明書の中身を読んで判定するのは、ブラウザの中の lib/pqc.js。
+// Where the page calls the API.
+// The API (worker/) returns the certificate chain as PEM together with what it
+// found about the key exchange. Reading the certificates and judging them is
+// done in the browser, by lib/pqc.js.
+//
+// Nothing here is a sentence: results and failures carry codes and values, and
+// src/i18n/ turns them into the visitor's language when the page is drawn.
 
-import type { Cert, Dns, Failure, KxVerdict, Name, Result, SigningKeys, Verdict } from "./App";
-import { API_URL, ARTICLE_URL, SCRIPT_URL } from "./config";
-import { CHROME_DATE, analyze, isP256, keyLabel, normalizeHost } from "./lib/pqc.js";
+import { API_URL, ARTICLE_URL, REPO_URL } from "./config";
+import { CHROME_DATE, analyze, isP256, normalizeHost } from "./lib/pqc.js";
 import type { PqcName } from "./lib/pqc.js";
+import type {
+  Cert,
+  Dns,
+  ErrorCode,
+  Failure,
+  KxVerdict,
+  Name,
+  Result,
+  SigningKeys,
+  SiteReason,
+  Verdict,
+} from "./types";
 
 const API = String(import.meta.env.VITE_PQC_LITMUS_API || API_URL).replace(/\/+$/, "");
 
 export const articleUrl = ARTICLE_URL;
-export const scriptUrl = SCRIPT_URL;
+export const repoUrl = REPO_URL;
 
-// 認証局が証明書を公開しているページ。組織の名前（O）で引く。
+// The page where each certificate authority publishes its certificates, by organization name (O).
 const CA_PAGES: Record<string, string> = {
   "Google Trust Services": "https://pki.goog/repository/",
   "Let's Encrypt": "https://letsencrypt.org/certificates/",
@@ -21,44 +36,39 @@ const CA_PAGES: Record<string, string> = {
     "https://www.sectigo.com/knowledge-base/detail/Sectigo-Intermediate-Certificates/kA01N000000rfBO",
 };
 
-const fail = (code: string, message: string): Failure => ({ error: { code, message } });
+const fail = (code: ErrorCode, more: Omit<Failure["error"], "code"> = {}): Failure => ({
+  error: { code, ...more },
+});
 
-// 入力からサイトの名前を取り出す。https:// を省いた入力も受ける。
+// Takes the site's name out of what was typed. Input without https:// is accepted.
 export function hostFromInput(value: string): string | Failure {
   const raw = value.trim();
-  if (!raw) return fail("empty_url", "URL を入れてください。例: https://example.com");
+  if (!raw) return fail("empty_url");
   let url: URL;
   try {
     url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`);
   } catch {
-    return fail("invalid_url", "URL を入れてください。例: https://example.com");
+    return fail("invalid_url");
   }
-  if (url.protocol !== "https:" && url.protocol !== "http:")
-    return fail("invalid_url", "URL を入れてください。例: https://example.com");
+  if (url.protocol !== "https:" && url.protocol !== "http:") return fail("invalid_url");
   if (/^(\d{1,3}\.){3}\d{1,3}$/.test(url.hostname) || url.hostname.includes(":"))
-    return fail(
-      "ip_address",
-      "IP アドレスではなく、サイトの名前（example.com など）で入れてください。",
-    );
-  if (url.port && url.port !== "443")
-    return fail("unsupported_port", "調べられるのは 443 番ポート（ふつうの https）だけです。");
+    return fail("ip_address");
+  if (url.port && url.port !== "443") return fail("unsupported_port");
   if (
     url.hostname === "localhost" ||
     url.hostname.endsWith(".local") ||
     !url.hostname.includes(".")
   )
-    return fail("private_host", "インターネットに公開されているサイトだけを調べられます。");
+    return fail("private_host");
   const host = normalizeHost(url.hostname);
-  if (!host) return fail("invalid_url", "URL を入れてください。例: https://example.com");
+  if (!host) return fail("invalid_url");
   return host;
 }
 
 const ymd = (date: Date | null) => (date ? date.toISOString().slice(0, 10) : "");
 
 function toName(name: PqcName): Name {
-  const parts = [name.o && `O=${name.o}`, name.cn && `CN=${name.cn}`].filter(Boolean);
   return {
-    text: parts.join(", ") || "（名前なし）",
     organization: name.o || undefined,
     common_name: name.cn || undefined,
     source_url: CA_PAGES[name.o],
@@ -68,20 +78,19 @@ function toName(name: PqcName): Name {
 type ApiBody = {
   checked_at?: string;
   pem?: string;
-  raw?: string; // openssl の出力をそのまま返す実装のとき
+  raw?: string; // for an implementation that returns openssl's output as it is
   error?: string;
-  site?: { error?: string; kex?: { name: string; pq: boolean } | null };
-  // 証明書のほかに調べたこと。調べられなかったときは null、古い API では項目そのものがない。
+  code?: string;
+  site?: { error?: string; code?: string; kex?: { name: string; pq: boolean } | null };
+  // What was checked besides the certificate. null when it could not be checked; an older API has no such field.
   dns?: Dns | null;
   signing_keys?: SigningKeys | null;
 };
 
-// API の返事を、画面が使う形に直す。
+// Turns the API's reply into what the page uses.
 export function toResult(host: string, body: ApiBody): Result | Failure {
   const analysis = analyze(body.pem || body.raw || "");
-  if (!analysis.leaf) {
-    return fail("no_certificate", "サーバーから証明書を受け取れませんでした。");
-  }
+  if (!analysis.leaf) return fail("no_certificate");
 
   const chain: Cert[] = analysis.chain.map((item, level) => ({
     level,
@@ -90,7 +99,7 @@ export function toResult(host: string, body: ApiBody): Result | Failure {
     key: {
       type: item.key.type,
       curve: item.key.curve || undefined,
-      label: keyLabel(item.key),
+      bits: item.key.bits,
       p256: isP256(item.key),
     },
     signature: item.sigAlg,
@@ -98,7 +107,7 @@ export function toResult(host: string, body: ApiBody): Result | Failure {
     not_after: ymd(item.notAfter),
   }));
 
-  // 認証局の証明書が送られてこなかったときは、わからないと出す。
+  // When the CA's certificate was not sent, the verdict is "unknown".
   let certificate: Verdict = "unknown";
   let affected_upper: string | undefined;
   if (chain.length > 1) {
@@ -122,7 +131,7 @@ export function toResult(host: string, body: ApiBody): Result | Failure {
   return {
     host,
     checked_at: body.checked_at || new Date().toISOString(),
-    key_exchange: { group: kex?.name || "わかりませんでした" },
+    key_exchange: { group: kex?.name || "" },
     issuer: toName(analysis.leaf.issuer),
     chain,
     verdict: {
@@ -137,42 +146,71 @@ export function toResult(host: string, body: ApiBody): Result | Failure {
   };
 }
 
+// The API gives a `code` beside each error, and a sentence. The page never shows
+// the API's sentence: it picks its own, in the visitor's language, from the code.
+// An API deployed before the codes existed sends only a Japanese sentence; those
+// sentences (worker/src/index.js, api/src/judge.almd, api/src/target.almd) are
+// matched by how they begin.
+const SITE_REASONS: [string, SiteReason][] = [
+  ["つながりませんでした", "not_reached"],
+  ["証明書を受け取れませんでした", "no_certificate"],
+  ["証明書を読み取れませんでした", "unreadable_certificate"],
+];
+const SITE_CODES: SiteReason[] = ["not_reached", "no_certificate", "unreadable_certificate"];
+const API_CODES: ErrorCode[] = [
+  "invalid_url",
+  "ip_address",
+  "not_public",
+  "rate_limited",
+  "timeout",
+  "busy",
+  "not_ready",
+  "check_failed",
+];
+
+function siteReason(site: NonNullable<ApiBody["site"]>): SiteReason | undefined {
+  const code = SITE_CODES.find((item) => item === site.code);
+  return code || SITE_REASONS.find(([text]) => site.error?.startsWith(text))?.[1];
+}
+
+function apiErrorCode(status: number, body: ApiBody): ErrorCode {
+  const code = API_CODES.find((item) => item === body.code);
+  if (code) return code;
+  const text = body.error || "";
+  if (status === 429) return "rate_limited";
+  if (status === 504) return "timeout";
+  if (status === 503) return text.startsWith("混み合っています") ? "busy" : "not_ready";
+  if (status === 400) {
+    if (text.startsWith("IP アドレス")) return "ip_address";
+    if (text.startsWith("この名前は")) return "not_public";
+    return "invalid_url";
+  }
+  return "check_failed";
+}
+
 export async function fetchCheck(value: string): Promise<Result | Failure> {
   const host = hostFromInput(value);
   if (typeof host !== "string") return host;
-  if (!API) return fail("no_api", "調べるサーバーの場所が設定されていません。");
+  if (!API) return fail("no_api");
 
   let response: Response;
   try {
     response = await fetch(`${API}/check?host=${encodeURIComponent(host)}`);
   } catch {
-    return fail(
-      "network",
-      "調べるサーバーにつなげませんでした。少し待ってから、もう一度試してください。",
-    );
+    return fail("network");
   }
   let body: ApiBody = {};
   try {
     body = await response.json();
   } catch {
-    // 返事が JSON でないときは、下でまとめて扱う
+    // A reply that is not JSON is handled below with the rest.
   }
 
   if (response.ok && (body.pem || body.raw)) return toResult(host, body);
 
-  if (response.status === 429)
-    return fail(
-      "rate_limited",
-      body.error || "回数の上限に達しました。1分ほど待ってから、もう一度試してください。",
-    );
-  // サイトにつなげなかったとき
-  if (body.site?.error) {
-    const text = body.site.error.replace(/[。.]$/, "");
-    return fail(
-      "unreachable",
-      `${host} は、${text}。調べられるのは、インターネットに公開されているサイトだけです。`,
-    );
+  // The site could not be connected to, or sent nothing to judge.
+  if (body.site?.error || body.site?.code) {
+    return fail("unreachable", { host, reason: siteReason(body.site) });
   }
-  if (body.error) return fail("check_failed", body.error);
-  return fail("check_failed", "少し待ってから、もう一度試してください。");
+  return fail(apiErrorCode(response.status, body));
 }

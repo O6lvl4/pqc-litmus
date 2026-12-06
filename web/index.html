@@ -1,25 +1,38 @@
 <!doctype html>
-<html lang="ja">
+<html lang="en">
   <head>
     <!-- figma:head-start -->
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta
-      name="description"
-      content="URL を入れると、そのサイトの証明書を出した認証局の鍵の種類と、鍵交換の方式を調べます。"
-    />
-    <title>pqc-litmus | サイトの証明書と鍵交換を確かめる</title>
+    <title>pqc-litmus | Check a site's certificate and key exchange</title>
     <!-- figma:head-end -->
+    <script>
+      // Applies the colour theme before the first paint: the visitor's choice if
+      // there is one, the device's otherwise. src/App.tsx keeps it in step afterwards.
+      (function () {
+        var theme = null;
+        try {
+          theme = localStorage.getItem("pqc-litmus-theme");
+        } catch (error) {}
+        if (theme !== "light" && theme !== "dark")
+          theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        document.documentElement.setAttribute("data-theme", theme);
+      })();
+    </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <!-- og:title、og:description、og:image、twitter:card は、ビルドのときに .figma/make/site.json から入る。 -->
+    <!--
+      The build adds the description, og:title, og:description, og:image and twitter:card
+      from .figma/make/site.json. After the build, scripts/language-pages.mjs writes one
+      page per language (en/, ja/, zh/) and replaces the title, the description and the
+      og: tags that depend on the language with the words in src/i18n/languages.json.
+      og:url is the address the site is served at; that script reads it from here.
+    -->
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://o6lvl4.github.io/pqc-litmus/" />
     <meta property="og:site_name" content="pqc-litmus" />
-    <meta property="og:locale" content="ja_JP" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="pqc-litmus：サイトの証明書と鍵交換を確かめる" />
   </head>
   <body>
     <!-- figma:body-start -->

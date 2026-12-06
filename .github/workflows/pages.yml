@@ -1,6 +1,7 @@
 name: pages
 
-# web/ をビルドして GitHub Pages に出す。
+# Builds web/ and publishes it on GitHub Pages: one page per language (en/, ja/, zh/)
+# and an entry page that sends a visitor to their language.
 on:
   push:
     branches: [main]
@@ -26,19 +27,19 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: stable
-      - name: テストを動かす
+      - name: Run the tests
         run: |
           node tests/test.mjs
           go vet ./...
           go test ./...
           cd worker && node --test
-      - name: ページをビルドする
+      - name: Build the page
         working-directory: web
         run: |
           npm install --global pnpm@10.34.3
           pnpm install --frozen-lockfile
           pnpm exec tsc --noEmit
-          pnpm exec vite build --base ./
+          pnpm run build:pages
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
