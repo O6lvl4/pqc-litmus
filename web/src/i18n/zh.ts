@@ -84,7 +84,7 @@ export const zh: Messages = {
     routesGroup: "本页面不检查的途径",
     foot: "邮件服务器、SSH 和 HTTP/3 的密钥交换可以用命令检查。",
     commandLink: "命令的用法",
-    commandPath: "/blob/main/README.zh.md#命令",
+    commandPath: "/blob/main/docs/command.zh.md#检查其他途径",
   },
   places: {
     dnssec: "DNSSEC 签名",

@@ -90,7 +90,7 @@ export const en: Messages = {
     routesGroup: "Routes this page does not check",
     foot: "The command can check the key exchange of mail servers, SSH and HTTP/3.",
     commandLink: "How to use the command",
-    commandPath: "#command",
+    commandPath: "/blob/main/docs/command.md#checking-other-routes",
   },
   places: {
     dnssec: "DNSSEC signatures",

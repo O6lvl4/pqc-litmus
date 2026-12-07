@@ -4,7 +4,7 @@ name: release
 # on GitHub Releases. Each file runs on its own, on a machine with neither Go
 # nor openssl.
 # After they are published, each one is fetched on a real machine of its OS, the
-# way the README says to, and run.
+# way docs/command.md says to, and run.
 # To check a release that is already out, run this workflow from the Actions
 # page and give it the tag.
 on:
@@ -60,11 +60,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           NOTES: |
-            Each file below runs on its own, on a machine without Go. How to get it and use it is in the README:
-            https://github.com/${{ github.repository }}#command
+            Each file below runs on its own, on a machine without Go. How to get it and use it:
+            https://github.com/${{ github.repository }}/blob/main/docs/command.md#install
         run: gh release create "$TAG" dist/* --title "$TAG" --notes "$NOTES" --generate-notes
 
-  # Fetches each published file the way the README says to, and runs it.
+  # Fetches each published file the way docs/command.md says to, and runs it.
   # It also looks for the license texts in the archive. Releases before v0.2.1
   # do not have them, so checking one of those again fails at that line.
   try:

@@ -87,7 +87,7 @@ export const ja: Messages = {
     routesGroup: "このページでは調べない経路",
     foot: "メールサーバー、SSH、HTTP/3 の鍵交換は、コマンドで調べられます。",
     commandLink: "コマンドの使い方",
-    commandPath: "/blob/main/README.ja.md#コマンド",
+    commandPath: "/blob/main/docs/command.ja.md#ほかの経路を調べる",
   },
   places: {
     dnssec: "DNSSEC の署名",
