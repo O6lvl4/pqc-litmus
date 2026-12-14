@@ -22,6 +22,15 @@ export function readReply(status, body) {
   return { kind: "failed" };
 }
 
+export function isSettled(reply) {
+  if (reply.kind !== "answer") return false;
+  try {
+    return JSON.parse(reply.text).status !== 502;
+  } catch {
+    return false;
+  }
+}
+
 // What a request to the container that did not come back means: our own deadline passed, or
 // the container did not take the request.
 export function readFailure(error) {

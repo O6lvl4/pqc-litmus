@@ -1,0 +1,9 @@
+[agent]
+image = "pqc-litmus-probe.wasm"
+net = ["public:443"]
+memory = "32m"
+timeout = "25s"
+
+[invoke]
+listen = "0.0.0.0:8080"
+token = "PROBE_TOKEN"

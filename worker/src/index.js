@@ -10,7 +10,8 @@ import { DurableObject } from "cloudflare:workers";
 import { checkDns } from "./dns.js";
 import { isIpAddress, normalizeHost, poolIndex } from "./host.js";
 import { checkKeys } from "./keys.js";
-import { readFailure, readReply } from "./probe.js";
+import { askBoth } from "./hedge.js";
+import { isSettled, readFailure, readReply } from "./probe.js";
 
 // Where Nautra listens inside the container (`[invoke]` in nautra.toml). Each POST is one run
 // of the probe: the body is the site's name, the response is what the probe printed. What the
@@ -26,6 +27,24 @@ const POOL_SIZE = 2;                         // the most containers running at o
 const CACHE_TTL_MS = 10 * 60 * 1000;         // how long one site's result is reused
 const CACHE_MAX = 500;
 const EXTRA_TIMEOUT_MS = 7000;               // how long DNS and the signing keys are waited for; past it they are "not checked"
+const HEDGE_MS = 5000;
+const OUTSIDE_TIMEOUT_MS = 28000;
+const OUTSIDE_NAME = "cloud-run-tokyo";
+
+async function askOutside(env, host) {
+  try {
+    const res = await fetch(new URL("/invocations", env.OUTSIDE_PROBE_URL), {
+      method: "POST",
+      body: host,
+      headers: { authorization: `Bearer ${env.OUTSIDE_PROBE_TOKEN}` },
+      signal: AbortSignal.timeout(OUTSIDE_TIMEOUT_MS),
+    });
+    const text = await res.text();
+    return { ...readReply(res.status, text), detail: `${res.status} ${text.slice(0, 300)}` };
+  } catch (error) {
+    return { ...readFailure(error), detail: String(error) };
+  }
+}
 
 // Resolves to null when the promise fails or is not done in time.
 function within(promise, ms) {
@@ -144,34 +163,24 @@ export class Checker extends DurableObject {
       within(checkKeys(host), EXTRA_TIMEOUT_MS),
     ]);
 
-    this.starting ??= this.startAndWait().finally(() => {
-      this.starting = undefined;
+    const outside = this.env.OUTSIDE_PROBE_URL && this.env.OUTSIDE_PROBE_TOKEN;
+    const reply = await askBoth({
+      first: () => this.askContainer(host),
+      second: outside ? () => askOutside(this.env, host) : null,
+      hedgeMs: HEDGE_MS,
+      settled: isSettled,
     });
-    await this.starting;
+    const from = reply.from === "second" ? OUTSIDE_NAME : "cloudflare";
+    if (reply.kind !== "answer") {
+      console.log(JSON.stringify({ host, from, kind: reply.kind, code: reply.code, detail: reply.detail }));
+    }
 
-    // One container runs only so many checks at once; the rest are turned away, not queued.
-    if (this.running >= MAX_PARALLEL) {
+    if (reply.code === "not_ready") {
+      return json({ error: "The checker is not ready yet. Wait a moment and try again", code: "not_ready" }, 503);
+    }
+    if (reply.code === "busy") {
       return json({ error: "The checker is busy. Wait a moment and try again", code: "busy" }, 503);
     }
-    this.running++;
-    let reply;
-    try {
-      // The Worker has already checked the shape of the site's name. It is the whole body of
-      // the request and the whole of the probe's stdin: no command line and no shell reads it.
-      // The probe cannot cut short a connection it is waiting on. A site that never answers
-      // is stopped by Nautra at its deadline, which answers that it did so.
-      const res = await container.getTcpPort(PROBE_PORT).fetch(PROBE_URL, {
-        method: "POST",
-        body: host,
-        signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-      });
-      reply = readReply(res.status, await res.text());
-    } catch (error) {
-      reply = readFailure(error);
-    } finally {
-      this.running--;
-    }
-
     // The probe did not run to its end for a reason that is not the site's: not remembered.
     const failed = () =>
       json({ error: "The check returned no result. Wait a moment and try again", code: "check_failed" }, 502);
@@ -194,6 +203,7 @@ export class Checker extends DurableObject {
       }
       status = Number.isInteger(data.status) ? data.status : 502;
       delete data.status;
+      data.checked_from = from;
       if (status === 200) {
         // What could not be checked is null; the certificate's result is returned all the same.
         const [dns, signingKeys] = await extras;
@@ -208,6 +218,38 @@ export class Checker extends DurableObject {
       this.cache.set(host, { at: Date.now(), status, body });
     }
     return new Response(body, { status });
+  }
+
+  async askContainer(host) {
+    try {
+      this.starting ??= this.startAndWait().finally(() => {
+        this.starting = undefined;
+      });
+      await this.starting;
+    } catch (error) {
+      return { kind: "failed", code: "not_ready", detail: String(error) };
+    }
+
+    // One container runs only so many checks at once; the rest are turned away, not queued.
+    if (this.running >= MAX_PARALLEL) return { kind: "failed", code: "busy" };
+    this.running++;
+    try {
+      // The Worker has already checked the shape of the site's name. It is the whole body of
+      // the request and the whole of the probe's stdin: no command line and no shell reads it.
+      // The probe cannot cut short a connection it is waiting on. A site that never answers
+      // is stopped by Nautra at its deadline, which answers that it did so.
+      const res = await this.ctx.container.getTcpPort(PROBE_PORT).fetch(PROBE_URL, {
+        method: "POST",
+        body: host,
+        signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+      });
+      const text = await res.text();
+      return { ...readReply(res.status, text), detail: `${res.status} ${text.slice(0, 300)}` };
+    } catch (error) {
+      return { ...readFailure(error), detail: String(error) };
+    } finally {
+      this.running--;
+    }
   }
 
   async startAndWait() {

@@ -25,6 +25,7 @@ flowchart LR
 - It does no cryptographic computation. When it speaks TLS 1.2 to a server, the server returns the certificate chain in plaintext. When it offers "X25519MLKEM768 only for key exchange" in TLS 1.3, a server that supports it returns the same number. It only reads these two replies, so it does not use OpenSSL. A server that accepts TLS 1.3 only sends its certificate encrypted, so the API cannot read it and the page says so; the command can check such a server.
 - A container is used because a Worker's TCP sockets cannot connect to Cloudflare's IP ranges. To check a site behind Cloudflare, the connection has to be made directly from a container.
 - Inside the container, [Nautra](https://github.com/Aid-On/nautra) listens on a port and runs the wasm once for each request the Worker sends it, from nothing each time. Nautra restricts outbound connections to port 443 of public addresses on the internet (`net = ["public:443"]` in `worker/nautra.toml`: this machine, private networks and the cloud's metadata address are refused), and memory is limited to 32 MiB. The program itself also resolves the name, and connects to the resolved addresses only when all of them are public addresses on the internet.
+- Some servers do not answer connections from Cloudflare's containers, while they answer the same probe run elsewhere (seen on an Xserver shared server). When the container has not settled a check within 5 seconds, or reports the site unreached, the Worker also asks a second copy of the probe on Cloud Run in Tokyo: the same Nautra image, the same wasm and the same grants, behind a bearer token (`cloudrun/`). The first settled answer is returned, and `checked_from` in it says which one (`cloudflare` or `cloud-run-tokyo`).
 - What is visible in DNS (the DNSSEC signature algorithm, CAA, the servers that receive mail, and the HTTP/3 advertisement) is checked by the Worker, which queries a public DNS service (`worker/src/dns.js`). It uses `cloudflare-dns.com` and does not connect to the target site.
 - For the list of signing keys, the Worker fetches and reads the site's `/.well-known/openid-configuration` and `/.well-known/jwks.json` (`worker/src/keys.js`). If the former gives the location of the key list (`jwks_uri`), the Worker reads that too. It does not fetch any other page. It does not follow replies that send it somewhere else (redirects), and it returns only the key types.
 - The Worker checks that the input has the form of a site name. Each IP address is limited to 20 requests per minute, and the result for the same site is reused for 10 minutes. It keeps no request logs.
@@ -51,6 +52,8 @@ $ API_HOSTNAME=pqc-litmus.example.com sh infra/deploy.sh
 Once a custom domain is attached, the workers.dev address is no longer used.
 
 After deploying, write the URL that is printed into `API_URL` in `web/src/config.ts`. To call the API from another page, add that page's origin to `allowed_origins`.
+
+The probe on Cloud Run is deployed with `GCP_PROJECT=<project> sh infra/deploy-cloudrun.sh`. It makes the service, its token in Secret Manager, and gives the Worker the secrets `OUTSIDE_PROBE_URL` and `OUTSIDE_PROBE_TOKEN`. Without those two secrets the Worker uses the container alone.
 
 ## Running it locally
 
