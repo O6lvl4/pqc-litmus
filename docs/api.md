@@ -55,6 +55,8 @@ After deploying, write the URL that is printed into `API_URL` in `web/src/config
 
 The probe on Cloud Run is deployed with `GCP_PROJECT=<project> sh infra/deploy-cloudrun.sh`. It makes the service, its token in Secret Manager, and gives the Worker the secrets `OUTSIDE_PROBE_URL` and `OUTSIDE_PROBE_TOKEN`. Without those two secrets the Worker uses the container alone.
 
+Both scripts build the image with Docker unless `BUILDER=nautra` is set. Then nothing of Docker is used: Nautra 0.6.2 or newer runs crane (`nautra run --linux`) to put the wasm and `nautra.toml` on top of the Nautra image named in `worker/Dockerfile`, and pushes the result to the Cloudflare registry or Artifact Registry (`infra/nautra-image.sh`). Python 3 is needed to pack the layer.
+
 ## Running it locally
 
 ```

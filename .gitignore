@@ -3,6 +3,7 @@ api/dist/
 api/target/
 worker/node_modules/
 worker/.wrangler/
+worker/wrangler.nautra.json
 infra/.terraform/
 *.tfstate
 *.tfstate.*

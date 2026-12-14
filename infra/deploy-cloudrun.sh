@@ -28,15 +28,23 @@ fi
 gc secrets add-iam-policy-binding "$SECRET" --member "serviceAccount:${RUNNER}" \
   --role roles/secretmanager.secretAccessor >/dev/null
 
-echo "== Building and pushing the image"
-gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet >/dev/null
-docker buildx build --platform linux/amd64 -f worker/Dockerfile --build-arg NAUTRA_TOML=cloudrun/nautra.toml -t "$IMAGE" --push .
+echo "== Building and pushing the image (${BUILDER:-docker})"
+if [ "${BUILDER:-docker}" = nautra ]; then
+  DEPLOYED="$(TARGET="$IMAGE" NAUTRA_TOML=cloudrun/nautra.toml REGISTRY_USER=oauth2accesstoken \
+    REGISTRY_PASSWORD="$(gcloud auth print-access-token)" sh infra/nautra-image.sh)"
+else
+  gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet >/dev/null
+  docker buildx build --platform linux/amd64 -f worker/Dockerfile --build-arg NAUTRA_TOML=cloudrun/nautra.toml -t "$IMAGE" --push .
+  DEPLOYED="$IMAGE"
+fi
 
 echo "== Deploying to Cloud Run"
-gc run deploy "$SERVICE" --region "$REGION" --image "$IMAGE" \
+gc run deploy "$SERVICE" --region "$REGION" --image "$DEPLOYED" \
   --service-account "$RUNNER" --set-secrets "PROBE_TOKEN=${SECRET}:latest" \
   --allow-unauthenticated --port 8080 --cpu 1 --memory 512Mi \
   --concurrency 8 --min-instances 0 --max-instances 2 --timeout 60
+
+gc run services update-traffic "$SERVICE" --region "$REGION" --to-latest >/dev/null
 
 URL="$(gc run services describe "$SERVICE" --region "$REGION" --format 'value(status.url)')"
 echo "== Giving the Worker the address and the token"
