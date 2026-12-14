@@ -28,6 +28,10 @@ let SERVER_HELLO = 2
 
 let CERTIFICATE = 11
 
+let SERVER_KEY_EXCHANGE = 12
+
+let SERVER_HELLO_DONE = 14
+
 // Extension numbers.
 let EXT_KEY_SHARE = 51
 
@@ -183,6 +187,11 @@ fn certificates(body: Bytes) -> List[Bytes] = {
 fn chain_of(reply: Reply) -> List[Bytes] = match find_message(reply, CERTIFICATE) {
   some(body) => certificates(body),
   none => [],
+}
+
+fn tls12_group(reply: Reply) -> Int? = match find_message(reply, SERVER_KEY_EXCHANGE) {
+  some(body) => if bytes.get_u8(body, 0) == some(3) then bytes.get_u16_be(body, 1) else none,
+  none => none,
 }
 
 type ServerHello = { random: Bytes, suite: Int, extensions: List[(Int, Bytes)] }

@@ -178,3 +178,16 @@ test "groups have the names the page shows" {
   assert_eq(tls.group_name(0x0018), some("P-384"))
   assert_eq(tls.group_name(0x0100), none)
 }
+
+test "the group of a TLS 1.2 ECDHE key exchange is read from ServerKeyExchange" {
+  let want = [tls.SERVER_KEY_EXCHANGE, tls.SERVER_HELLO_DONE]
+  let ske = handshake(tls.SERVER_KEY_EXCHANGE, bytes.from_list([3, 0x00, 0x17, 65]) + bytes.zeros(65))
+  let wire = record(22, handshake(tls.SERVER_HELLO, bytes.zeros(40)) + handshake(tls.CERTIFICATE, bytes.zeros(3)) + ske + handshake(tls.SERVER_HELLO_DONE, bytes.new()))
+  let reply = tls.feed(tls.empty_reply(), wire, want)
+  assert_eq(tls.tls12_group(reply), some(0x0017))
+  assert_eq(list.map(reply.messages, (m) => m.kind), [tls.SERVER_HELLO, tls.CERTIFICATE, tls.SERVER_KEY_EXCHANGE])
+  let explicit = tls.feed(tls.empty_reply(), record(22, handshake(tls.SERVER_KEY_EXCHANGE, bytes.from_list([1, 0, 0]))), want)
+  assert_eq(tls.tls12_group(explicit), none)
+  let no_ske = tls.feed(tls.empty_reply(), record(22, handshake(tls.SERVER_HELLO_DONE, bytes.new())), want)
+  assert_eq(tls.tls12_group(no_ske), none)
+}

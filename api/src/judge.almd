@@ -47,6 +47,18 @@ fn kex_of(mlkem: tls.GroupAnswer, classical: tls.GroupAnswer) -> Kex? = match ml
   _ => classical_kex(classical),
 }
 
+fn refuses_tls13(mlkem: tls.GroupAnswer, classical: tls.GroupAnswer) -> Bool = match (mlkem, classical) {
+  (tls.Refused(_), tls.Refused(_)) => true,
+  _ => false,
+}
+
+fn tls12_kex(group: Int?) -> Kex? = group |> option.flat_map((g) => tls.group_name(g)) |> option.filter((name) => name != "X25519MLKEM768") |> option.map((name) => Kex { name: name, pq: false })
+
+fn kex_found(mlkem: tls.GroupAnswer, classical: tls.GroupAnswer, tls12: Int?) -> Kex? = match kex_of(mlkem, classical) {
+  some(k) => some(k),
+  none => if refuses_tls13(mlkem, classical) then tls12_kex(tls12) else none,
+}
+
 fn kex_verdict(kex: Kex?) -> String = match kex {
   some(k) => if k.pq then "ok" else "advise",
   none => "unknown",

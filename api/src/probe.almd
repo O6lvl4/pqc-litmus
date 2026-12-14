@@ -74,7 +74,7 @@ effect fn exchange(address: String, hello: Bytes, want: List[Int], budget_ms: In
 // The certificate chain, asked for with a TLS 1.2 hello.
 effect fn ask_chain(address: String, host: String, budget_ms: Int) -> Exchange = {
   let hello = tls.client_hello(host, false, tls.CLASSICAL_GROUPS, random.bytes(32)!, bytes.new())
-  exchange(address, hello, [tls.CERTIFICATE], budget_ms)!
+  exchange(address, hello, [tls.SERVER_KEY_EXCHANGE, tls.SERVER_HELLO_DONE], budget_ms)!
 }
 
 // Which of `groups` the server accepts, asked with a TLS 1.3 hello that
@@ -116,6 +116,6 @@ effect fn check(address: String, host: String) -> judge.Findings = {
   judge.Findings {
     ders: tls.chain_of(first.reply),
     problem: problem_of(first.reply, mlkem, classical),
-    kex: judge.kex_of(mlkem, classical),
+    kex: judge.kex_found(mlkem, classical, tls.tls12_group(first.reply)),
   }
 }
