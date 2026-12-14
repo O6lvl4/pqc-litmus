@@ -55,7 +55,7 @@ $ API_HOSTNAME=pqc-litmus.example.com sh infra/deploy.sh
 
 Cloud Run 上的探针用 `GCP_PROJECT=<项目> sh infra/deploy-cloudrun.sh` 部署。它会创建服务和 Secret Manager 中的令牌，并把 secret `OUTSIDE_PROBE_URL` 和 `OUTSIDE_PROBE_TOKEN` 交给 Worker。没有这两个 secret 时，Worker 只使用容器。
 
-两个脚本默认用 Docker 构建镜像。设置 `BUILDER=nautra` 时完全不使用 Docker：由 Nautra 0.6.2 或更新版本运行 crane（`nautra run --linux`），在 `worker/Dockerfile` 中写的 Nautra 镜像上叠加 wasm 和 `nautra.toml`，再推送到 Cloudflare 的镜像仓库或 Artifact Registry（`infra/nautra-image.sh`）。打包层需要 Python 3。
+两个脚本默认用 Docker 构建镜像。设置 `BUILDER=nautra` 时完全不使用 Docker：由 Nautra 0.7.0 或更新版本自己构建镜像（`nautra build --platform linux/amd64`），以 `worker/Dockerfile` 中写的 Nautra 镜像为基础，再用 `nautra push` 推送到 Cloudflare 的镜像仓库或 Artifact Registry（`infra/nautra-image.sh`）。
 
 ## 在本地运行
 
