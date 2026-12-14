@@ -30,7 +30,7 @@ gc secrets add-iam-policy-binding "$SECRET" --member "serviceAccount:${RUNNER}" 
 
 echo "== Building and pushing the image"
 gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet >/dev/null
-docker buildx build --platform linux/amd64 -f cloudrun/Dockerfile -t "$IMAGE" --push .
+docker buildx build --platform linux/amd64 -f worker/Dockerfile --build-arg NAUTRA_TOML=cloudrun/nautra.toml -t "$IMAGE" --push .
 
 echo "== Deploying to Cloud Run"
 gc run deploy "$SERVICE" --region "$REGION" --image "$IMAGE" \

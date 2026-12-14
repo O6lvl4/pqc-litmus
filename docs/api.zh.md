@@ -25,7 +25,7 @@ flowchart LR
 - 不做密码运算。用 TLS 1.2 发起连接时，服务器会以明文返回证书链。用 TLS 1.3 提出“密钥交换只用 X25519MLKEM768”时，支持的服务器会返回相同的编号。只需读取这两个应答，所以没有使用 OpenSSL。只接受 TLS 1.3 的服务器会加密发送证书，因此 API 无法读取，页面也会如实提示；这样的服务器可以用命令检查。
 - 之所以使用容器，是因为 Worker 的 TCP 套接字无法连接 Cloudflare 的 IP 范围。要检查位于 Cloudflare 后面的网站，必须从容器直接连接。
 - 在容器中，[Nautra](https://github.com/Aid-On/nautra) 监听一个端口，Worker 每发来一次请求，就从头运行一次 wasm。Nautra 把出站连接限制为只能连接互联网上公共地址的 443 号端口（`worker/nautra.toml` 中的 `net = ["public:443"]`：本机、私有网络和云的元数据地址会被拒绝），内存上限为 32 MiB。程序自身也会先解析名称，只有解析出的地址全部是互联网上的公共地址时，才连接这些地址。
-- 有些服务器只不响应来自 Cloudflare 容器的连接（在 Xserver 的共享服务器上发现；同一探针在其他地方运行时会响应）。如果容器在 5 秒内没有得出结论，或报告无法连接到站点，Worker 还会询问部署在 Cloud Run 东京的另一个探针：同一 Nautra 镜像、同一 wasm、同样的授权，并由 Bearer 令牌保护（`cloudrun/`）。返回先得出结论的答案，其中的 `checked_from` 表示在哪里检查（`cloudflare` 或 `cloud-run-tokyo`）。
+- 有些服务器只不响应来自 Cloudflare 容器的连接（在 Xserver 的共享服务器上发现；同一探针在其他地方运行时会响应）。如果容器在 5 秒内没有得出结论，或报告无法连接到站点，Worker 还会询问部署在 Cloud Run 东京的另一个探针：同一 Nautra 镜像、同一 wasm、同样的授权，并由 Bearer 令牌保护（`cloudrun/nautra.toml`，镜像由 `worker/Dockerfile` 构建）。返回先得出结论的答案，其中的 `checked_from` 表示在哪里检查（`cloudflare` 或 `cloud-run-tokyo`）。
 - 能从 DNS 看到的内容（DNSSEC 签名的算法、CAA、接收邮件的服务器、HTTP/3 的通告），由 Worker 查询公共 DNS 得到（`worker/src/dns.js`）。使用的是 `cloudflare-dns.com`，不连接对方的网站。
 - 签名密钥的列表，由 Worker 获取并读取网站的 `/.well-known/openid-configuration` 和 `/.well-known/jwks.json`（`worker/src/keys.js`）。如果前者写有密钥列表的位置（`jwks_uri`），也会读取那里。不获取其他页面。不跟随指向别处的应答（重定向），返回的只有密钥的类型。
 - Worker 会检查输入是否符合网站名称的形式。每个 IP 地址每分钟最多 20 次，同一网站的结果在 10 分钟内重复使用。不记录请求日志。
