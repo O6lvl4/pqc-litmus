@@ -73,3 +73,20 @@ test("a second place that throws counts as failed", async () => {
   assert.equal(reply.kind, "timeout");
   assert.equal(reply.from, "first");
 });
+
+test("with no wait the second place is asked at once, and the first is still run", async () => {
+  let firstRan = false;
+  const started = Date.now();
+  const reply = await askBoth({
+    first: () => {
+      firstRan = true;
+      return new Promise(() => {});
+    },
+    second: after(1, answer(200)),
+    hedgeMs: 0,
+    settled: isSettled,
+  });
+  assert.equal(reply.from, "second");
+  assert.equal(firstRan, true);
+  assert.ok(Date.now() - started < 1000);
+});

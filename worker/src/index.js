@@ -167,7 +167,7 @@ export class Checker extends DurableObject {
     const reply = await askBoth({
       first: () => this.askContainer(host),
       second: outside ? () => askOutside(this.env, host) : null,
-      hedgeMs: HEDGE_MS,
+      hedgeMs: container.running ? HEDGE_MS : 0,
       settled: isSettled,
     });
     const from = reply.from === "second" ? OUTSIDE_NAME : "cloudflare";
