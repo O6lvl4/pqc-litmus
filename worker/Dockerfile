@@ -1,7 +1,7 @@
 # The probe written in Almide, on the official image of Nautra (a container engine for Wasm).
 # The build starts from the top of the repository (build_context in wrangler.jsonc).
 # api/dist/pqc-litmus-probe.wasm has to be built first; infra/deploy.sh does that.
-FROM ghcr.io/aid-on/nautra:0.7.0@sha256:5e0d22ccd4116fbd152cc3f98c4c2f6e4328157a09255a8dc581ffb048705af6
+FROM ghcr.io/aid-on/nautra:0.7.1@sha256:6cc2b61a6c26eecbc96529706c8c69b3f815048663ed3e6541a3c4b8dc8b74f3
 
 ARG NAUTRA_TOML=worker/nautra.toml
 COPY --chown=nautra:nautra api/dist/pqc-litmus-probe.wasm /app/
