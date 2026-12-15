@@ -11,7 +11,7 @@ cd "$(dirname "$0")/.."
 
 version="$("$NAUTRA" --version | awk '{print $2}')"
 case "$version" in
-  0.[0-6].*) echo "nautra $version is too old: 0.7.0 or newer builds an image for a platform" >&2; exit 1 ;;
+  0.[0-6].*|0.7.[01]) echo "nautra $version is too old: 0.7.2 or newer builds an image for a platform and pushes it to Artifact Registry" >&2; exit 1 ;;
 esac
 
 base="$(sed -n 's/^FROM[[:space:]]*//p' worker/Dockerfile | head -1)"

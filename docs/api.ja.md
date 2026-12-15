@@ -55,7 +55,7 @@ $ API_HOSTNAME=pqc-litmus.example.com sh infra/deploy.sh
 
 Cloud Run のプローブは `GCP_PROJECT=<プロジェクト> sh infra/deploy-cloudrun.sh` でデプロイします。サービスと Secret Manager のトークンを作り、Worker に secret の `OUTSIDE_PROBE_URL` と `OUTSIDE_PROBE_TOKEN` を渡します。この 2 つがなければ、Worker はコンテナだけを使います。
 
-どちらのスクリプトも、ふだんは Docker でイメージを作ります。`BUILDER=nautra` を付けると Docker を使いません。Nautra 0.7.0 以降が自分でイメージを作り（`nautra build --platform linux/amd64`）、`worker/Dockerfile` に書いた Nautra のイメージを元にして、`nautra push` で Cloudflare のレジストリか Artifact Registry に送ります（`infra/nautra-image.sh`）。
+どちらのスクリプトも、ふだんは Docker でイメージを作ります。`BUILDER=nautra` を付けると Docker を使いません。Nautra 0.7.2 以降が自分でイメージを作り（`nautra build --platform linux/amd64`）、`worker/Dockerfile` に書いた Nautra のイメージを元にして、`nautra push` で Cloudflare のレジストリか Artifact Registry に送ります（`infra/nautra-image.sh`）。
 
 ## 手元で動かす
 
